@@ -30,21 +30,14 @@ jobs:
           EXISTING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "$EXISTING_KS" ]; then
-            echo "SIGNING_KEYSTORE_B64=$EXISTING_KS" >> "$GITHUB_ENV"
-            echo "SIGNING_STORE_PASSWORD=$EXISTING_STORE_PASS" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_ALIAS=$EXISTING_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_PASSWORD=$EXISTING_KEY_PASS" >> "$GITHUB_ENV"
-          else
-            KS="$RUNNER_TEMP/auto-release.keystore"
-            keytool -genkeypair -v -keystore "$KS" -storetype PKCS12               -alias throne -keyalg RSA -keysize 2048 -validity 10000               -storepass thronepass -keypass thronepass               -dname "CN=Throne, OU=Android, O=Throne, L=Net, ST=Net, C=US"
-            KS_B64=$(base64 -w 0 "$KS")
-            rm -f "$KS"
-            echo "SIGNING_KEYSTORE_B64=$KS_B64" >> "$GITHUB_ENV"
-            echo "SIGNING_STORE_PASSWORD=thronepass" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_ALIAS=throne" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_PASSWORD=thronepass" >> "$GITHUB_ENV"
+          if [ -z "$EXISTING_KS" ] || [ -z "$EXISTING_STORE_PASS" ] || [ -z "$EXISTING_KEY_ALIAS" ]; then
+            echo "::error::Permanent SIGNING_* repository secrets are required!"
+            exit 1
           fi
+          echo "SIGNING_KEYSTORE_B64=$EXISTING_KS" >> "$GITHUB_ENV"
+          echo "SIGNING_STORE_PASSWORD=$EXISTING_STORE_PASS" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_ALIAS=$EXISTING_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_PASSWORD=${EXISTING_KEY_PASS:-$EXISTING_STORE_PASS}" >> "$GITHUB_ENV"
 
       - name: Build libmasque.so & fetch libtor.so
         uses: ./.github/actions/masque-tor
@@ -54,7 +47,7 @@ jobs:
         with:
           tasks: app:assembleOssRelease
           channel: stable
-          build-number: "999"
+          build-number: "${{ github.run_number }}"
           sign: "true"
 
       - name: Collect APKs
