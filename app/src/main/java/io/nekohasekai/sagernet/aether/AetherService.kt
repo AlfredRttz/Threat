@@ -18,11 +18,22 @@ import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStreamReader
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.InflaterInputStream
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
@@ -615,7 +626,8 @@ class AetherService : Service() {
                         put("NO_PROXY", "localhost,127.0.0.1")
                     }
                     ensureMasqueRegistered(masqueBin, innerCfg, workDir, innerEnv, "masque-tor", 90_000L)
-                    val masqueArgs = buildMasqueArgs(masqueBin, innerCfg, port, true, aether.masqueSni, 443)
+                    val innerRunCfg = prepareMasqueRunConfig(innerCfg, true, aether.server)
+                    val masqueArgs = buildMasqueArgs(masqueBin, innerRunCfg, port, true, aether.masqueSni, aether.serverPort)
                     val masqueProc = spawnAuxProcess(masqueArgs, workDir, innerEnv, "masque-tor", sessionId)
                     waitForPortBound(port, listOf(torProc, masqueProc), 20_000L, "Tor → MASQUE H2", ctx.filesDir)
                     setStatus("Ready • Tor → MASQUE H2 • 127.0.0.1:$port")
@@ -947,6 +959,142 @@ class AetherService : Service() {
                 reapStaleCorePids(workDir)
             }
             setStatus("Stopped")
+        }
+
+        /** Scans Cloudflare MASQUE endpoints (QUIC VN probe for H3, TLS 1.3 + ALPN h2 probe for H2/MASQUE-in-MASQUE/Tor->MASQUE). */
+        fun scanMasqueEndpoint(
+            protocol: String,
+            customSni: String,
+            scanMode: String,
+        ): Triple<String, Int, Long>? {
+            val useQuic = protocol.equals("masque-h3", ignoreCase = true)
+            val sni = customSni.trim().ifBlank { "consumer-masque.cloudflareclient.com" }
+            val targetCount = when (scanMode.lowercase()) {
+                "balanced" -> 48
+                "thorough", "verified" -> 80
+                else -> 28
+            }
+            val candidates = LinkedHashSet<String>().apply {
+                addAll(
+                    listOf(
+                        "162.159.198.1", "162.159.198.2",
+                        "162.159.197.1", "162.159.197.2",
+                        "162.159.193.1", "162.159.193.2", "162.159.193.10",
+                        "162.159.192.1", "162.159.192.10",
+                        "162.159.195.1", "162.159.195.10",
+                        "162.159.204.1",
+                        "188.114.96.1", "188.114.97.1", "188.114.98.1", "188.114.99.1",
+                    )
+                )
+                val prefixes = listOf(
+                    "162.159.198.", "162.159.197.", "162.159.193.", "162.159.192.",
+                    "162.159.195.", "162.159.204.",
+                    "188.114.96.", "188.114.97.", "188.114.98.", "188.114.99.",
+                )
+                val rng = SecureRandom()
+                var tries = 0
+                while (size < targetCount && tries < targetCount * 6) {
+                    tries++
+                    val prefix = prefixes[rng.nextInt(prefixes.size)]
+                    val last = 1 + rng.nextInt(250)
+                    add("$prefix$last")
+                }
+            }.toList()
+
+            val trustAnyForProbe = arrayOf<javax.net.ssl.TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            })
+            val sslFactory = if (!useQuic) {
+                SSLContext.getInstance("TLS").apply {
+                    init(null, trustAnyForProbe, SecureRandom())
+                }.socketFactory
+            } else null
+
+            val best = AtomicReference<Triple<String, Int, Long>?>(null)
+            val pool = Executors.newFixedThreadPool(12)
+            try {
+                for (ip in candidates) {
+                    pool.submit {
+                        val rtt = if (useQuic) {
+                            probeQuicVersionNeg(ip, 443, 1400)
+                        } else {
+                            probeMasqueTlsH2(sslFactory!!, ip, 443, sni, 2000)
+                        } ?: return@submit
+                        while (true) {
+                            val cur = best.get()
+                            if (cur != null && cur.third <= rtt) break
+                            if (best.compareAndSet(cur, Triple(ip, 443, rtt))) break
+                        }
+                    }
+                }
+                pool.shutdown()
+                pool.awaitTermination(15, TimeUnit.SECONDS)
+            } finally {
+                pool.shutdownNow()
+            }
+            return best.get()
+        }
+
+        private fun probeQuicVersionNeg(ip: String, port: Int, timeoutMs: Int): Long? {
+            return runCatching {
+                val pkt = ByteArray(1200)
+                val rng = SecureRandom()
+                pkt[0] = 0xC3.toByte() // long header
+                pkt[1] = 0x0A; pkt[2] = 0x0A; pkt[3] = 0x0A; pkt[4] = 0x0A // GREASE version -> triggers VN reply
+                pkt[5] = 8
+                val dcid = ByteArray(8).also { rng.nextBytes(it) }
+                System.arraycopy(dcid, 0, pkt, 6, 8)
+                pkt[14] = 8
+                val scid = ByteArray(8).also { rng.nextBytes(it) }
+                System.arraycopy(scid, 0, pkt, 15, 8)
+                DatagramSocket().use { sock ->
+                    sock.soTimeout = timeoutMs
+                    val target = InetAddress.getByName(ip)
+                    val t0 = System.nanoTime()
+                    sock.send(DatagramPacket(pkt, pkt.size, target, port))
+                    val buf = ByteArray(2048)
+                    val reply = DatagramPacket(buf, buf.size)
+                    sock.receive(reply)
+                    val rttMs = (System.nanoTime() - t0) / 1_000_000L
+                    val isVn = reply.length >= 5 &&
+                        (buf[0].toInt() and 0x80) != 0 &&
+                        buf[1].toInt() == 0 && buf[2].toInt() == 0 && buf[3].toInt() == 0 && buf[4].toInt() == 0
+                    if (isVn) rttMs else null
+                }
+            }.getOrNull()
+        }
+
+        // Ephemeral latency probe only: actual MASQUE connections run inside libmasque.so with ECDSA public-key pinning.
+        private fun probeMasqueTlsH2(
+            sslFactory: javax.net.ssl.SSLSocketFactory,
+            ip: String,
+            port: Int,
+            sni: String,
+            timeoutMs: Int,
+        ): Long? {
+            return runCatching {
+                Socket().use { raw ->
+                    val t0 = System.nanoTime()
+                    raw.connect(InetSocketAddress(ip, port), timeoutMs)
+                    raw.soTimeout = timeoutMs
+                    (sslFactory.createSocket(raw, sni, port, true) as SSLSocket).use { tls ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            val params = tls.sslParameters
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                params.applicationProtocols = arrayOf("h2")
+                            }
+                            runCatching { params.serverNames = listOf(SNIHostName(sni)) }
+                            tls.sslParameters = params
+                        }
+                        tls.startHandshake()
+                        val rttMs = (System.nanoTime() - t0) / 1_000_000L
+                        val alpn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tls.applicationProtocol else "h2"
+                        if (alpn.isNullOrEmpty() || alpn == "h2") rttMs else null
+                    }
+                }
+            }.getOrNull()
         }
 
         /** Runs a fast endpoint scan with libalfredcore.so (--scan-only) and returns the best IP:port. */

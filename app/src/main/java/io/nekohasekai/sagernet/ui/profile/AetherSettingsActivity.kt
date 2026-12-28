@@ -94,24 +94,39 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
             val isSeparate = Aether.isMasqueOrTorProtocol(proto)
             val isMasque = Aether.isMasqueProtocol(proto)
             val usesAlfred = Aether.usesAlfredCore(proto)
+            val canScan = proto != "tor-only"
+            val hasEndpoint = proto != "tor-only"
 
             findPreference<Preference>("cat_psiphon")?.isVisible = !isSeparate
             findPreference<Preference>("masqueSni")?.isVisible = isMasque || proto == "tor-warp"
             findPreference<Preference>("serverPubkey")?.isVisible = proto == "alfred"
-            findPreference<Preference>("server")?.isVisible = proto != "tor-only" && proto != "tor-warp"
-            findPreference<Preference>("serverPort")?.isVisible = proto != "tor-only" && proto != "tor-warp"
-            findPreference<Preference>("scan_endpoint")?.isVisible = usesAlfred
+            findPreference<Preference>("server")?.isVisible = hasEndpoint
+            findPreference<Preference>("serverPort")?.isVisible = hasEndpoint
+            findPreference<Preference>("scan_endpoint")?.isVisible = canScan
             findPreference<Preference>("obfsMode")?.isVisible = usesAlfred
-            findPreference<Preference>("scanMode")?.isVisible = usesAlfred
+            findPreference<Preference>("scanMode")?.isVisible = canScan
 
             findPreference<EditTextPreference>("server")?.title = when {
-                isMasque -> "Endpoint IP (optional — leave blank for Cloudflare default)"
+                isMasque || proto == "tor-warp" -> "MASQUE Endpoint IP (optional — leave blank for Cloudflare default)"
                 proto == "alfred" -> "VPS address (AlfredProto v2)"
                 else -> "Address (optional — leave blank for auto-scan)"
             }
             findPreference<EditTextPreference>("serverPort")?.title = when {
-                isMasque -> "Port (optional — default 443)"
+                isMasque || proto == "tor-warp" -> "Port (optional — default 443)"
                 else -> "Port"
+            }
+            findPreference<Preference>("scan_endpoint")?.apply {
+                title = when {
+                    proto == "masque-h3" -> "Scan MASQUE endpoint (QUIC/UDP)"
+                    isMasque || proto == "tor-warp" -> "Scan MASQUE endpoint (HTTP/2 TLS)"
+                    proto == "warp-in-tor" -> "Scan WARP endpoint (for WARP → Tor)"
+                    else -> "Scan for endpoint"
+                }
+                summary = when {
+                    proto == "masque-h3" -> "Probe Cloudflare QUIC endpoints (RFC 9000 VN) and fill fastest IP:443"
+                    isMasque || proto == "tor-warp" -> "Probe Cloudflare TLS 1.3 + HTTP/2 endpoints and fill fastest IP:443"
+                    else -> "Run Alfred endpoint scan and auto-fill address & port"
+                }
             }
 
             if (isSeparate) {
@@ -133,25 +148,41 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
         findPreference<Preference>("scan_endpoint")?.setOnPreferenceClickListener { pref ->
             val store = DataStore.profileCacheStore
             val rawProto = store.getString("protocol")?.ifEmpty { "wg" } ?: "wg"
-            val scanProto = if (rawProto == "warp-in-tor") "wg" else rawProto
             val mode = store.getString("scanMode")?.ifEmpty { "turbo" } ?: "turbo"
+            val masqueSni = store.getString("masqueSni").orEmpty()
+            val isMasqueScan = Aether.isMasqueProtocol(rawProto) || rawProto == "tor-warp"
             pref.isEnabled = false
-            pref.summary = "Scanning ($scanProto / $mode)..."
+            pref.summary = if (isMasqueScan) {
+                "Scanning Cloudflare MASQUE ($rawProto / $mode)..."
+            } else {
+                val scanProto = if (rawProto == "warp-in-tor") "wg" else rawProto
+                "Scanning ($scanProto / $mode)..."
+            }
             lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    AetherService.scanEndpoint(this@AetherSettingsActivity, scanProto, mode)
+                val result: Triple<String, Int, Long?>? = withContext(Dispatchers.IO) {
+                    if (isMasqueScan) {
+                        AetherService.scanMasqueEndpoint(rawProto, masqueSni, mode)?.let { (h, p, rtt) ->
+                            Triple(h, p, rtt)
+                        }
+                    } else {
+                        val scanProto = if (rawProto == "warp-in-tor") "wg" else rawProto
+                        AetherService.scanEndpoint(this@AetherSettingsActivity, scanProto, mode)?.let { (h, p) ->
+                            Triple(h, p, null)
+                        }
+                    }
                 }
                 pref.isEnabled = true
                 if (result != null) {
-                    val (host, port) = result
+                    val (host, port, rtt) = result
                     store.putString("server", host)
                     store.putString("serverPort", port.toString())
                     findPreference<EditTextPreference>("server")?.text = host
                     findPreference<EditTextPreference>("serverPort")?.text = port.toString()
-                    pref.summary = "Found: $host:$port"
-                    Toast.makeText(this@AetherSettingsActivity, "Found endpoint: $host:$port", Toast.LENGTH_LONG).show()
+                    val label = if (rtt != null) "$host:$port (${rtt}ms)" else "$host:$port"
+                    pref.summary = "Found: $label"
+                    Toast.makeText(this@AetherSettingsActivity, "Found endpoint: $label", Toast.LENGTH_LONG).show()
                 } else {
-                    pref.summary = "No endpoint found (leave blank to auto-scan on connect)"
+                    pref.summary = "No endpoint found (leave blank to auto-scan / use default)"
                     Toast.makeText(this@AetherSettingsActivity, "Scan found no endpoint", Toast.LENGTH_LONG).show()
                 }
             }
