@@ -95,6 +95,24 @@
                             android:id="@+id/action_new_aether"
                             android:title="Alfred (WG Turbo + Psiphon)" />
                         <item
+                            android:id="@+id/action_new_aether_masque_h3"
+                            android:title="Alfred · MASQUE (HTTP/3)" />
+                        <item
+                            android:id="@+id/action_new_aether_masque_h2"
+                            android:title="Alfred · MASQUE (HTTP/2 TLS)" />
+                        <item
+                            android:id="@+id/action_new_aether_masque_in_masque"
+                            android:title="Alfred · MASQUE-in-MASQUE" />
+                        <item
+                            android:id="@+id/action_new_aether_tor_only"
+                            android:title="Alfred · Tor only" />
+                        <item
+                            android:id="@+id/action_new_aether_warp_in_tor"
+                            android:title="Alfred · WARP → Tor" />
+                        <item
+                            android:id="@+id/action_new_aether_tor_warp"
+                            android:title="Alfred · Tor → MASQUE (H2)" />
+                        <item
                             android:id="@+id/action_new_dnstt"
                             android:title="@string/action_dnstt" />
                         <item

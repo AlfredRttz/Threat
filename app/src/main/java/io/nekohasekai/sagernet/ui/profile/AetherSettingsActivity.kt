@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.R
@@ -18,7 +19,31 @@ import kotlinx.coroutines.withContext
 
 class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
 
-    override fun createEntity() = Aether()
+    companion object {
+        const val EXTRA_DEFAULT_PROTOCOL = "defaultProtocol"
+        const val EXTRA_DEFAULT_PSIPHON = "defaultPsiphon"
+        const val EXTRA_DEFAULT_NAME = "defaultName"
+    }
+
+    override fun createEntity() = Aether().apply {
+        val currentIntent = runCatching { intent }.getOrNull()
+        if (currentIntent != null && currentIntent.getLongExtra(EXTRA_PROFILE_ID, 0L) == 0L) {
+            currentIntent.getStringExtra(EXTRA_DEFAULT_PROTOCOL)?.takeIf { it.isNotBlank() }?.let {
+                protocol = it
+            }
+            currentIntent.getStringExtra(EXTRA_DEFAULT_PSIPHON)?.takeIf { it.isNotBlank() }?.let {
+                psiphonMode = it
+            }
+            currentIntent.getStringExtra(EXTRA_DEFAULT_NAME)?.takeIf { it.isNotBlank() }?.let {
+                name = it
+            }
+            if (isSeparateFromPsiphon()) {
+                psiphonMode = "off"
+                psiphonRegion = ""
+            }
+        }
+    }
+
     override val preferencesResource = R.xml.aether_preferences
 
     init {
@@ -26,6 +51,7 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
         pbm.text("protocol")
         pbm.text("server")
         pbm.int("serverPort")
+        pbm.text("masqueSni")
         pbm.text("serverPubkey")
         pbm.text("psiphonMode")
         pbm.text("psiphonRegion")
@@ -36,8 +62,9 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
 
     override fun Aether.writeUnboundToCache() {
         val store = DataStore.profileCacheStore
-        store.putString("protocol", protocol.ifEmpty { "wg" })
-        store.putString("psiphonMode", psiphonMode.ifEmpty { "chain" })
+        val proto = normalizedProtocol()
+        store.putString("protocol", proto)
+        store.putString("psiphonMode", if (isSeparateFromPsiphon()) "off" else psiphonMode.ifEmpty { "chain" })
         store.putString("obfsMode", obfsMode.ifEmpty { "auto" })
         store.putString("scanMode", scanMode.ifEmpty { "turbo" })
         if (localPort !in 1024..65535) store.putString("localPort", "10808")
@@ -45,26 +72,74 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
     }
 
     override fun Aether.readUnboundFromCache() {
-        protocol = protocol.ifEmpty { "wg" }
-        psiphonMode = psiphonMode.ifEmpty { "chain" }
+        protocol = normalizedProtocol()
+        if (isSeparateFromPsiphon()) {
+            psiphonMode = "off"
+            psiphonRegion = ""
+        } else {
+            psiphonMode = psiphonMode.ifEmpty { "chain" }
+            psiphonRegion = psiphonRegion.trim().uppercase()
+        }
+        masqueSni = masqueSni.trim()
         obfsMode = obfsMode.ifEmpty { "auto" }
         scanMode = scanMode.ifEmpty { "turbo" }
-        psiphonRegion = psiphonRegion.trim().uppercase()
         if (localPort !in 1024..65535) localPort = 10808
     }
 
     override fun PreferenceFragmentCompat.onPreferencesCreated() {
         numberInput("serverPort", "localPort")
 
+        fun updateVisibility(rawProto: String) {
+            val proto = if (rawProto == "masque") "masque-h2" else rawProto.ifEmpty { "wg" }
+            val isSeparate = Aether.isMasqueOrTorProtocol(proto)
+            val isMasque = Aether.isMasqueProtocol(proto)
+            val usesAlfred = Aether.usesAlfredCore(proto)
+
+            findPreference<Preference>("cat_psiphon")?.isVisible = !isSeparate
+            findPreference<Preference>("masqueSni")?.isVisible = isMasque || proto == "tor-warp"
+            findPreference<Preference>("serverPubkey")?.isVisible = proto == "alfred"
+            findPreference<Preference>("server")?.isVisible = proto != "tor-only" && proto != "tor-warp"
+            findPreference<Preference>("serverPort")?.isVisible = proto != "tor-only" && proto != "tor-warp"
+            findPreference<Preference>("scan_endpoint")?.isVisible = usesAlfred
+            findPreference<Preference>("obfsMode")?.isVisible = usesAlfred
+            findPreference<Preference>("scanMode")?.isVisible = usesAlfred
+
+            findPreference<EditTextPreference>("server")?.title = when {
+                isMasque -> "Endpoint IP (optional — leave blank for Cloudflare default)"
+                proto == "alfred" -> "VPS address (AlfredProto v2)"
+                else -> "Address (optional — leave blank for auto-scan)"
+            }
+            findPreference<EditTextPreference>("serverPort")?.title = when {
+                isMasque -> "Port (optional — default 443)"
+                else -> "Port"
+            }
+
+            if (isSeparate) {
+                DataStore.profileCacheStore.putString("psiphonMode", "off")
+                DataStore.profileCacheStore.putString("psiphonRegion", "")
+                findPreference<ListPreference>("psiphonMode")?.value = "off"
+                findPreference<EditTextPreference>("psiphonRegion")?.text = ""
+            }
+        }
+
+        val protoPref = findPreference<ListPreference>("protocol")
+        val initialProto = DataStore.profileCacheStore.getString("protocol")?.ifEmpty { "wg" } ?: "wg"
+        updateVisibility(initialProto)
+        protoPref?.setOnPreferenceChangeListener { _, newValue ->
+            updateVisibility(newValue?.toString().orEmpty())
+            true
+        }
+
         findPreference<Preference>("scan_endpoint")?.setOnPreferenceClickListener { pref ->
             val store = DataStore.profileCacheStore
-            val proto = store.getString("protocol")?.ifEmpty { "wg" } ?: "wg"
+            val rawProto = store.getString("protocol")?.ifEmpty { "wg" } ?: "wg"
+            val scanProto = if (rawProto == "warp-in-tor") "wg" else rawProto
             val mode = store.getString("scanMode")?.ifEmpty { "turbo" } ?: "turbo"
             pref.isEnabled = false
-            pref.summary = "Scanning ($proto / $mode)..."
+            pref.summary = "Scanning ($scanProto / $mode)..."
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    AetherService.scanEndpoint(this@AetherSettingsActivity, proto, mode)
+                    AetherService.scanEndpoint(this@AetherSettingsActivity, scanProto, mode)
                 }
                 pref.isEnabled = true
                 if (result != null) {
@@ -88,7 +163,7 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
             getSystemService(ClipboardManager::class.java)
                 ?.setPrimaryClip(ClipData.newPlainText("Alfred Keys", keys))
             AlertDialog.Builder(this@AetherSettingsActivity)
-                .setTitle("Alfred Keys (Copied)")
+                .setTitle("Alfred / MASQUE Keys (Copied)")
                 .setMessage(keys)
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
@@ -96,11 +171,11 @@ class AetherSettingsActivity : BindingSettingsActivity<Aether>() {
         }
 
         findPreference<Preference>("show_logs")?.setOnPreferenceClickListener {
-            val logTxt = AetherService.getLogText(filesDir).ifBlank { "No Alfred logs yet. Connect the profile first." }
+            val logTxt = AetherService.getLogText(filesDir).ifBlank { "No Alfred / MASQUE / Tor logs yet. Connect the profile first." }
             getSystemService(ClipboardManager::class.java)
                 ?.setPrimaryClip(ClipData.newPlainText("Alfred Logs", logTxt))
             AlertDialog.Builder(this@AetherSettingsActivity)
-                .setTitle("Alfred Logs (Copied)")
+                .setTitle("Alfred / MASQUE / Tor Logs (Copied)")
                 .setMessage(logTxt)
                 .setPositiveButton(android.R.string.ok, null)
                 .show()

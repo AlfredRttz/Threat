@@ -122,6 +122,12 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                                     requireContext().launchCustomTab(REPOSITORY_URL)
                                 }
                                 .build())
+                        .addItem(
+                            MaterialAboutActionItem.Builder()
+                                .icon(R.drawable.ic_baseline_layers_24)
+                                .text("Alfred · MASQUE · Tor")
+                                .subText("usque v5.0.0 (MIT) · Tor 16.0.4 (BSD-3-Clause)")
+                                .build())
                         .build())
                 .build()
 

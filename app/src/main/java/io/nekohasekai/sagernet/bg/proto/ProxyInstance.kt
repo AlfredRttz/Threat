@@ -51,7 +51,7 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         super.buildConfig()
         // Always route UDP (Telegram calls, VoIP, games, QUIC) over WARP WireGuard in WG+Psiphon mode.
         val aether = profile.outbound as? Aether
-        if (aether != null && aether.psiphonMode == "chain" && !aether.protocol.equals("alfred", ignoreCase = true) && config.ok && config.coreConfig.isNotBlank()) {
+        if (aether != null && !aether.isSeparateFromPsiphon() && aether.psiphonMode == "chain" && !aether.protocol.equals("alfred", ignoreCase = true) && config.ok && config.coreConfig.isNotBlank()) {
             val port = aether.localPort.takeIf { it in 1024..65535 } ?: 10808
             val ownPort = if (port >= 65535) port - 1 else port + 1
             config = injectAlfredCoreUdpRoute(config, ownPort)

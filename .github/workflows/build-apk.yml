@@ -46,6 +46,9 @@ jobs:
             echo "SIGNING_KEY_PASSWORD=thronepass" >> "$GITHUB_ENV"
           fi
 
+      - name: Build libmasque.so & fetch libtor.so
+        uses: ./.github/actions/masque-tor
+
       - name: Build Signed Release APK
         uses: ./.github/actions/android-build
         with:
@@ -77,4 +80,4 @@ jobs:
           TAG="threat-b$((GITHUB_RUN_NUMBER + 2))"
           gh release create "$TAG" dist/*.apk \
             --title "Threat - Build #$((GITHUB_RUN_NUMBER + 2))" \
-            --notes "Threat signed release APK (based on ThroneForAndroid GPL-3.0, featuring Alfred v0.9.13 with fixed Psiphon compatibility, minimal black-brown Threat logo & matching notification icon, AlfredSni Go dialMode engine, Serverless direct bypass presets, and Doze/keepalive optimizations)."
+            --notes "Threat signed release APK (based on ThroneForAndroid GPL-3.0, featuring Alfred v0.9.13 with fixed Psiphon compatibility, MASQUE HTTP/3 & HTTP/2 & MASQUE-in-MASQUE via usque v5.0.0 MIT, optimized Tor core via Tor Expert Bundle 16.0.4 BSD-3-Clause with Tor only / WARP->Tor / Tor->MASQUE H2 separate from Psiphon, minimal black-brown Threat logo & matching notification icon, AlfredSni Go dialMode engine, Serverless direct bypass presets, and Doze/keepalive optimizations)."

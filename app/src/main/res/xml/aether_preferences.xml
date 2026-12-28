@@ -15,11 +15,15 @@
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:key="server"
-            app:title="Address (optional — leave blank for auto-scan)"
+            app:title="Address (optional — clean IP / endpoint)"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:key="serverPort"
             app:title="Port"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:key="masqueSni"
+            app:title="MASQUE TLS SNI (optional — default Cloudflare)"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
             app:key="serverPubkey"
@@ -31,7 +35,9 @@
             app:title="Scan for endpoint" />
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="Psiphon">
+    <PreferenceCategory
+        app:key="cat_psiphon"
+        app:title="Psiphon">
         <ListPreference
             app:entries="@array/aether_psiphon_entries"
             app:entryValues="@array/aether_psiphon_values"
@@ -67,7 +73,7 @@
             app:title="Show / Copy Keys" />
         <Preference
             app:key="show_logs"
-            app:summary="Display and copy the latest Alfred / Psiphon process log"
+            app:summary="Display and copy the latest Alfred / MASQUE / Tor / Psiphon log"
             app:title="View / Copy Logs" />
     </PreferenceCategory>
 

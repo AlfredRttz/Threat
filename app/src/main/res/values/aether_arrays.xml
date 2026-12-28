@@ -3,12 +3,22 @@
     <string-array name="aether_protocol_entries">
         <item>WireGuard Turbo (WARP)</item>
         <item>AlfredProto v2 (TLS 1.3 PFS — Own VPS)</item>
-        <item>MASQUE</item>
+        <item>MASQUE (HTTP/3 QUIC)</item>
+        <item>MASQUE (HTTP/2 TLS 1.3)</item>
+        <item>MASQUE-in-MASQUE (Double H2 TLS 1.3)</item>
+        <item>Tor only (Optimized + Padding)</item>
+        <item>WARP → Tor (Tor inside WARP WG/STUN)</item>
+        <item>Tor → MASQUE H2 (WARP exit over Tor)</item>
     </string-array>
     <string-array name="aether_protocol_values">
         <item>wg</item>
         <item>alfred</item>
-        <item>masque</item>
+        <item>masque-h3</item>
+        <item>masque-h2</item>
+        <item>masque-in-masque</item>
+        <item>tor-only</item>
+        <item>warp-in-tor</item>
+        <item>tor-warp</item>
     </string-array>
 
     <string-array name="aether_psiphon_entries">

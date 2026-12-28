@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
+import android.system.Os
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.outbound.types.Aether
 import java.io.BufferedReader
@@ -43,6 +44,7 @@ class AetherService : Service() {
             """{"DNSResolverAlternateServers": ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4"]}"""
 
         private val IP_PORT_REGEX = Regex("""\b(\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5})\b""")
+        private val TOR_BOOTSTRAP_REGEX = Regex("""Bootstrapped\s+(\d+)%""")
 
         @Volatile
         var isRunning: Boolean = false
@@ -57,11 +59,19 @@ class AetherService : Service() {
         @Volatile
         private var activeProcess: java.lang.Process? = null
 
+        private val activeAuxProcesses = ArrayList<java.lang.Process>()
+
         @Volatile
         private var currentSessionId: Long = 0L
 
         @Volatile
         private var psiphonTunnelEstablished: Boolean = false
+
+        @Volatile
+        private var masqueOuterConnected: Boolean = false
+
+        @Volatile
+        private var torBootstrapped: Boolean = false
 
         @Volatile
         private var shouldKeepAlive: Boolean = false
@@ -109,22 +119,40 @@ class AetherService : Service() {
         fun readKeysSummary(filesDir: File): String {
             val workDir = File(filesDir, "aether")
             val sb = StringBuilder()
-            for (name in listOf("wg.json", "masque.json", "config.json")) {
+            for (name in listOf("wg.json", "masque.json", "masque_inner.json", "masque_tor.json", "config.json")) {
                 val f = File(workDir, name)
                 if (f.isFile && f.length() > 0L) {
                     sb.append("=== ").append(name).append(" ===\n")
                     sb.append(f.readText().take(2000)).append("\n\n")
                 }
             }
-            return if (sb.isEmpty()) "No keys enrolled yet. Connect an Alfred profile once to auto-register keys." else sb.toString()
+            return if (sb.isEmpty()) "No keys enrolled yet. Connect an Alfred / MASQUE profile once to auto-register keys." else sb.toString()
         }
 
         private fun appendLog(line: String) {
-            if (line.contains("[alfredcore/psiphon] tunnel ESTABLISHED")) {
-                psiphonTunnelEstablished = true
-                setStatus("Connected • 127.0.0.1:$lastPort")
+            when {
+                line.contains("[alfredcore/psiphon] tunnel ESTABLISHED") -> {
+                    psiphonTunnelEstablished = true
+                    setStatus("Connected • 127.0.0.1:$lastPort")
+                }
+                line.contains("[masque-outer] ") && line.contains("Connected to MASQUE server") -> {
+                    masqueOuterConnected = true
+                    setStatus("MASQUE outer ready • 127.0.0.1:$lastPort")
+                }
+                line.contains("Connected to MASQUE server") -> {
+                    setStatus("MASQUE connected • 127.0.0.1:$lastPort")
+                }
+                line.contains("Bootstrapped 100%") -> {
+                    torBootstrapped = true
+                    setStatus("Tor ready • 127.0.0.1:$lastPort")
+                }
+                line.contains("Bootstrapped ") -> {
+                    TOR_BOOTSTRAP_REGEX.find(line)?.let { m ->
+                        setStatus("Tor bootstrapping ${m.groupValues[1]}%...")
+                    }
+                }
             }
-            if (logs.size > 180) {
+            if (logs.size > 220) {
                 repeat(40) { if (logs.isNotEmpty()) logs.removeAt(0) }
             }
             logs.add(line)
@@ -135,6 +163,22 @@ class AetherService : Service() {
         private fun setStatus(text: String) {
             statusText = text
             onUpdate?.invoke()
+        }
+
+        private fun ensurePrivateDir(dir: File): File {
+            dir.mkdirs()
+            runCatching { Os.chmod(dir.absolutePath, 448) } // 0700 required by Tor
+                .onFailure {
+                    runCatching {
+                        dir.setReadable(false, false)
+                        dir.setWritable(false, false)
+                        dir.setExecutable(false, false)
+                        dir.setReadable(true, true)
+                        dir.setWritable(true, true)
+                        dir.setExecutable(true, true)
+                    }
+                }
+            return dir
         }
 
         private fun ensurePsiphonEntries(ctx: Context, workDir: File): File? {
@@ -202,11 +246,45 @@ class AetherService : Service() {
             }
         }
 
-        private fun buildEnv(ctx: Context, workDir: File, psiphonDir: File, overlayFile: File, psiphonBin: File): Map<String, String> {
+        private fun waitForPortBound(
+            port: Int,
+            procs: List<java.lang.Process>,
+            timeoutMs: Long,
+            label: String,
+            filesDir: File,
+        ) {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                if (procs.any { !it.isAlive }) {
+                    val tail = getLogText(filesDir).lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | ")
+                    stopNow()
+                    throw IllegalStateException(
+                        if (tail.isNotBlank()) "$label failed to start: $tail"
+                        else "$label exited before binding 127.0.0.1:$port"
+                    )
+                }
+                if (isPortOpen(port, 250)) return
+                Thread.sleep(100)
+            }
+            stopNow()
+            throw IllegalStateException("$label timed out binding 127.0.0.1:$port")
+        }
+
+        private fun secondaryPort(port: Int): Int = if (port >= 65535) port - 1 else port + 1
+
+        private fun buildBaseEnv(ctx: Context, workDir: File): MutableMap<String, String> {
             val certDirs = listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")
                 .filter { File(it).isDirectory }
                 .joinToString(":")
-            return buildMap {
+            return linkedMapOf<String, String>().apply {
+                put("HOME", workDir.absolutePath)
+                put("TMPDIR", ctx.cacheDir.absolutePath)
+                if (certDirs.isNotEmpty()) put("SSL_CERT_DIR", certDirs)
+            }
+        }
+
+        private fun buildEnv(ctx: Context, workDir: File, psiphonDir: File, overlayFile: File, psiphonBin: File): Map<String, String> {
+            return buildBaseEnv(ctx, workDir).apply {
                 put("PATTNG_AETHER_OWNER", Process.myPid().toString())
                 put("ALFRED_PARENT_PID", Process.myPid().toString())
                 put("PATTNG_AETHER_SESSION", "1")
@@ -214,14 +292,336 @@ class AetherService : Service() {
                     put("ALFRED_PSIPHON_BIN", psiphonBin.absolutePath)
                     put("AETHER_PSIPHON_BIN", psiphonBin.absolutePath)
                 }
-                if (certDirs.isNotEmpty()) put("SSL_CERT_DIR", certDirs)
                 put("AETHER_PSIPHON_CONFIG", overlayFile.absolutePath)
                 put("AETHER_PSIPHON_DIR", psiphonDir.absolutePath)
-                put("HOME", workDir.absolutePath)
-                put("TMPDIR", ctx.cacheDir.absolutePath)
                 put("AETHER_CONFIG", File(workDir, "config.json").absolutePath)
                 put("AETHER_MASQUE_CONFIG", File(workDir, "masque.json").absolutePath)
                 put("AETHER_WG_CONFIG", File(workDir, "wg.json").absolutePath)
+            }
+        }
+
+        private fun spawnAuxProcess(
+            args: List<String>,
+            workDir: File,
+            envMap: Map<String, String>,
+            tag: String,
+            sessionId: Long,
+        ): java.lang.Process {
+            val pb = ProcessBuilder(args).directory(workDir).redirectErrorStream(true)
+            pb.environment().putAll(envMap)
+            val proc = pb.start()
+            synchronized(lifecycleLock) {
+                if (sessionId == currentSessionId) {
+                    activeAuxProcesses.add(proc)
+                    isRunning = true
+                }
+            }
+            appendLog("[$tag] starting: ${args.drop(1).joinToString(" ")}")
+            thread(name = "alfred-$tag-log-$sessionId", isDaemon = true) {
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            val s = "[$tag] ${line.orEmpty()}"
+                            appendLog(s)
+                            Logs.i("aether: $s")
+                        }
+                    }
+                    val code = proc.waitFor()
+                    appendLog("[$tag] exited with code $code")
+                } catch (e: Exception) {
+                    appendLog("[$tag] log error: ${e.message}")
+                } finally {
+                    val deadSession = synchronized(lifecycleLock) {
+                        activeAuxProcesses.remove(proc)
+                        if (sessionId == currentSessionId && activeAuxProcesses.isEmpty() && activeProcess == null) {
+                            isRunning = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (deadSession) setStatus("Stopped")
+                }
+            }
+            return proc
+        }
+
+        private fun ensureMasqueRegistered(
+            masqueBin: File,
+            cfgFile: File,
+            workDir: File,
+            envMap: Map<String, String>,
+            tag: String,
+            timeoutMs: Long,
+        ) {
+            if (cfgFile.isFile && cfgFile.length() > 50L) {
+                val valid = runCatching {
+                    val j = JSONObject(cfgFile.readText())
+                    j.has("private_key") && j.has("endpoint_pub_key")
+                }.getOrDefault(false)
+                if (valid) return
+            }
+            setStatus("Registering MASQUE key ($tag)...")
+            appendLog("[$tag] registering Cloudflare MASQUE device key -> ${cfgFile.name}")
+            val args = listOf(masqueBin.absolutePath, "-c", cfgFile.absolutePath, "register", "--accept-tos")
+            val pb = ProcessBuilder(args).directory(workDir).redirectErrorStream(true)
+            pb.environment().putAll(envMap)
+            val proc = pb.start()
+            val readerThread = thread(name = "alfred-$tag-reg", isDaemon = true) {
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            val s = "[$tag/reg] ${line.orEmpty()}"
+                            appendLog(s)
+                            Logs.i("aether: $s")
+                        }
+                    }
+                }
+            }
+            val finished = waitForProcess(proc, timeoutMs)
+            if (!finished) {
+                runCatching { proc.destroyForcibly() }
+                readerThread.join(500)
+                throw IllegalStateException("MASQUE registration timed out ($tag). Check internet or try WARP/Tor.")
+            }
+            readerThread.join(1000)
+            val code = runCatching { proc.exitValue() }.getOrDefault(-1)
+            if (code != 0 || !cfgFile.isFile || cfgFile.length() < 50L) {
+                val tail = logs.takeLast(4).joinToString(" | ")
+                throw IllegalStateException("MASQUE registration failed ($tag, code=$code): $tail")
+            }
+        }
+
+        private fun prepareMasqueRunConfig(
+            cfgFile: File,
+            useHttp2: Boolean,
+            customHost: String,
+        ): File {
+            val host = customHost.trim()
+            if (host.isBlank()) return cfgFile
+            val runFile = File(cfgFile.parentFile, "${cfgFile.nameWithoutExtension}.run.json")
+            val json = JSONObject(cfgFile.readText())
+            val isV6 = host.contains(':')
+            val key = when {
+                useHttp2 && isV6 -> "endpoint_h2_v6"
+                useHttp2 -> "endpoint_h2_v4"
+                isV6 -> "endpoint_v6"
+                else -> "endpoint_v4"
+            }
+            json.put(key, host)
+            runFile.writeText(json.toString(2))
+            return runFile
+        }
+
+        private fun buildMasqueArgs(
+            masqueBin: File,
+            cfgFile: File,
+            bindPort: Int,
+            useHttp2: Boolean,
+            sni: String,
+            connectPort: Int,
+        ): List<String> = mutableListOf(
+            masqueBin.absolutePath,
+            "-c", cfgFile.absolutePath,
+            "socks",
+            "-b", "127.0.0.1",
+            "-p", bindPort.toString(),
+            "-P", (if (connectPort in 1..65535) connectPort else 443).toString(),
+            "--always-reconnect",
+            "--reconnect-delay", "2s",
+            "--udp-timeout", "60s",
+        ).apply {
+            if (useHttp2) add("--http2")
+            if (sni.isNotBlank()) addAll(listOf("-s", sni.trim()))
+        }
+
+        private fun writeTorConfig(
+            ctx: Context,
+            workDir: File,
+            torPort: Int,
+            upstreamSocksPort: Int? = null,
+        ): File {
+            val torDir = ensurePrivateDir(File(ctx.filesDir, "tor"))
+            val cacheDir = ensurePrivateDir(File(ctx.cacheDir, "tor-cache"))
+            val torrc = File(workDir, "torrc")
+            val sb = StringBuilder().apply {
+                appendLine("SocksPort 127.0.0.1:$torPort PreferSOCKSNoAuth")
+                appendLine("DataDirectory ${torDir.absolutePath}")
+                appendLine("CacheDirectory ${cacheDir.absolutePath}")
+                appendLine("AvoidDiskWrites 1")
+                appendLine("HardwareAccel 1")
+                appendLine("UseMicrodescriptors 1")
+                appendLine("ClientOnly 1")
+                appendLine("NumEntryGuards 4")
+                appendLine("KeepalivePeriod 45")
+                appendLine("CircuitBuildTimeout 20")
+                appendLine("LearnCircuitBuildTimeout 1")
+                appendLine("MaxClientCircuitsPending 48")
+                appendLine("ConnectionPadding 1")
+                appendLine("ClientUseIPv6 0")
+                appendLine("Log notice stdout")
+                if (upstreamSocksPort != null) {
+                    appendLine("Socks5Proxy 127.0.0.1:$upstreamSocksPort")
+                }
+            }
+            torrc.writeText(sb.toString())
+            return torrc
+        }
+
+        private fun startMasqueOrTorProfile(ctx: Context, aether: Aether) {
+            stopNow()
+            logs.clear()
+
+            val proto = aether.normalizedProtocol()
+            val port = aether.localPort.takeIf { it in 1024..65535 } ?: 10808
+            val outerPort = secondaryPort(port)
+            val nativeDir = File(ctx.applicationInfo.nativeLibraryDir)
+            val masqueBin = File(nativeDir, "libmasque.so")
+            val torBin = File(nativeDir, "libtor.so")
+            val coreBin = File(nativeDir, "libalfredcore.so")
+            val workDir = File(ctx.filesDir, "aether").apply { mkdirs() }
+            reapStaleCorePids(workDir)
+            resetLogFile(workDir)
+
+            val sessionId = synchronized(lifecycleLock) {
+                lastAppCtx = ctx.applicationContext
+                lastWorkDir = workDir
+                lastPort = port
+                masqueOuterConnected = false
+                torBootstrapped = false
+                psiphonTunnelEstablished = false
+                shouldKeepAlive = true
+                ++currentSessionId
+            }
+
+            waitForPortsReleased(port, outerPort)
+            val baseEnv = buildBaseEnv(ctx, workDir)
+
+            when (proto) {
+                "masque-h3", "masque-h2" -> {
+                    if (!masqueBin.exists()) error("libmasque.so missing at ${masqueBin.absolutePath}")
+                    val useH2 = proto == "masque-h2"
+                    val cfgFile = File(workDir, "masque.json")
+                    ensureMasqueRegistered(masqueBin, cfgFile, workDir, baseEnv, "masque", 45_000L)
+                    val runCfg = prepareMasqueRunConfig(cfgFile, useH2, aether.server)
+                    val args = buildMasqueArgs(masqueBin, runCfg, port, useH2, aether.masqueSni, aether.serverPort)
+                    val proc = spawnAuxProcess(args, workDir, baseEnv, "masque", sessionId)
+                    waitForPortBound(port, listOf(proc), 20_000L, "MASQUE", ctx.filesDir)
+                    setStatus("Ready • MASQUE ${if (useH2) "H2" else "H3"} • 127.0.0.1:$port")
+                }
+
+                "masque-in-masque" -> {
+                    if (!masqueBin.exists()) error("libmasque.so missing at ${masqueBin.absolutePath}")
+                    val outerCfg = File(workDir, "masque.json")
+                    val innerCfg = File(workDir, "masque_inner.json")
+                    ensureMasqueRegistered(masqueBin, outerCfg, workDir, baseEnv, "masque-outer", 45_000L)
+                    val outerRunCfg = prepareMasqueRunConfig(outerCfg, true, aether.server)
+                    val outerArgs = buildMasqueArgs(masqueBin, outerRunCfg, outerPort, true, aether.masqueSni, aether.serverPort)
+                    val outerProc = spawnAuxProcess(outerArgs, workDir, baseEnv, "masque-outer", sessionId)
+                    waitForPortBound(outerPort, listOf(outerProc), 20_000L, "MASQUE outer", ctx.filesDir)
+
+                    if (!innerCfg.isFile || innerCfg.length() < 50L) {
+                        setStatus("Waiting for outer MASQUE handshake...")
+                        val deadline = System.currentTimeMillis() + 30_000L
+                        while (System.currentTimeMillis() < deadline && outerProc.isAlive && !masqueOuterConnected) {
+                            Thread.sleep(150)
+                        }
+                        if (!outerProc.isAlive) {
+                            stopNow()
+                            throw IllegalStateException("MASQUE outer exited before inner registration")
+                        }
+                    }
+
+                    val innerEnv = LinkedHashMap(baseEnv).apply {
+                        put("UPSTREAM_SOCKS", "127.0.0.1:$outerPort")
+                        put("HTTPS_PROXY", "socks5://127.0.0.1:$outerPort")
+                        put("HTTP_PROXY", "socks5://127.0.0.1:$outerPort")
+                        put("NO_PROXY", "localhost,127.0.0.1")
+                    }
+                    ensureMasqueRegistered(masqueBin, innerCfg, workDir, innerEnv, "masque-inner", 60_000L)
+                    val innerArgs = buildMasqueArgs(masqueBin, innerCfg, port, true, aether.masqueSni, 443)
+                    val innerProc = spawnAuxProcess(innerArgs, workDir, innerEnv, "masque-inner", sessionId)
+                    waitForPortBound(port, listOf(outerProc, innerProc), 20_000L, "MASQUE-in-MASQUE", ctx.filesDir)
+                    setStatus("Ready • MASQUE×2 • 127.0.0.1:$port")
+                }
+
+                "tor-only" -> {
+                    if (!torBin.exists()) error("libtor.so missing at ${torBin.absolutePath}")
+                    val torrc = writeTorConfig(ctx, workDir, port, upstreamSocksPort = null)
+                    val proc = spawnAuxProcess(listOf(torBin.absolutePath, "-f", torrc.absolutePath), workDir, baseEnv, "tor", sessionId)
+                    waitForPortBound(port, listOf(proc), 20_000L, "Tor", ctx.filesDir)
+                    setStatus("Tor bootstrapping • 127.0.0.1:$port")
+                }
+
+                "warp-in-tor" -> {
+                    if (!coreBin.exists()) error("libalfredcore.so missing at ${coreBin.absolutePath}")
+                    if (!torBin.exists()) error("libtor.so missing at ${torBin.absolutePath}")
+                    val wgArgs = mutableListOf(
+                        coreBin.absolutePath,
+                        "--bind", "127.0.0.1:$outerPort",
+                        "--work-dir", workDir.absolutePath,
+                        "--protocol", "wg",
+                        "--scan", aether.scanMode.ifEmpty { "turbo" },
+                        "--ip", "both",
+                        "--obfs", aether.obfsMode.ifEmpty { "auto" },
+                        "--mtu", "1280",
+                        "--log-level", "info",
+                    )
+                    if (aether.server.isNotBlank() && aether.serverPort in 1..65535 && aether.serverPort != 443) {
+                        wgArgs.addAll(listOf("--peer", "${aether.server}:${aether.serverPort}"))
+                    }
+                    val wgEnv = buildBaseEnv(ctx, workDir).apply {
+                        put("PATTNG_AETHER_OWNER", Process.myPid().toString())
+                        put("ALFRED_PARENT_PID", Process.myPid().toString())
+                        put("PATTNG_AETHER_SESSION", "1")
+                        put("AETHER_CONFIG", File(workDir, "config.json").absolutePath)
+                        put("AETHER_WG_CONFIG", File(workDir, "wg.json").absolutePath)
+                    }
+                    val wgProc = spawnAuxProcess(wgArgs, workDir, wgEnv, "alfred-wg", sessionId)
+                    waitForPortBound(outerPort, listOf(wgProc), 25_000L, "Alfred WARP", ctx.filesDir)
+
+                    val torrc = writeTorConfig(ctx, workDir, port, upstreamSocksPort = outerPort)
+                    val torProc = spawnAuxProcess(listOf(torBin.absolutePath, "-f", torrc.absolutePath), workDir, baseEnv, "tor", sessionId)
+                    waitForPortBound(port, listOf(wgProc, torProc), 20_000L, "WARP → Tor", ctx.filesDir)
+                    setStatus("WARP → Tor bootstrapping • 127.0.0.1:$port")
+                }
+
+                "tor-warp" -> {
+                    if (!torBin.exists()) error("libtor.so missing at ${torBin.absolutePath}")
+                    if (!masqueBin.exists()) error("libmasque.so missing at ${masqueBin.absolutePath}")
+                    val torrc = writeTorConfig(ctx, workDir, outerPort, upstreamSocksPort = null)
+                    val torProc = spawnAuxProcess(listOf(torBin.absolutePath, "-f", torrc.absolutePath), workDir, baseEnv, "tor", sessionId)
+                    waitForPortBound(outerPort, listOf(torProc), 20_000L, "Tor outer", ctx.filesDir)
+
+                    val innerCfg = File(workDir, "masque_tor.json")
+                    if (!innerCfg.isFile || innerCfg.length() < 50L) {
+                        setStatus("Waiting for Tor bootstrap to register MASQUE...")
+                        val deadline = System.currentTimeMillis() + 90_000L
+                        while (System.currentTimeMillis() < deadline && torProc.isAlive && !torBootstrapped) {
+                            Thread.sleep(250)
+                        }
+                        if (!torProc.isAlive) {
+                            stopNow()
+                            throw IllegalStateException("Tor exited before bootstrapping")
+                        }
+                    }
+
+                    val innerEnv = LinkedHashMap(baseEnv).apply {
+                        put("UPSTREAM_SOCKS", "127.0.0.1:$outerPort")
+                        put("HTTPS_PROXY", "socks5://127.0.0.1:$outerPort")
+                        put("HTTP_PROXY", "socks5://127.0.0.1:$outerPort")
+                        put("NO_PROXY", "localhost,127.0.0.1")
+                    }
+                    ensureMasqueRegistered(masqueBin, innerCfg, workDir, innerEnv, "masque-tor", 90_000L)
+                    val masqueArgs = buildMasqueArgs(masqueBin, innerCfg, port, true, aether.masqueSni, 443)
+                    val masqueProc = spawnAuxProcess(masqueArgs, workDir, innerEnv, "masque-tor", sessionId)
+                    waitForPortBound(port, listOf(torProc, masqueProc), 20_000L, "Tor → MASQUE H2", ctx.filesDir)
+                    setStatus("Ready • Tor → MASQUE H2 • 127.0.0.1:$port")
+                }
+
+                else -> error("Unsupported MASQUE/Tor protocol: $proto")
             }
         }
 
@@ -259,11 +659,7 @@ class AetherService : Service() {
 
             // AlfredCore v0.9.13 CLI (all-protocol Psiphon compatibility + 45s/60s watchdog, 20s/5s WG probe tolerance, Iran mobile WARP ports + IPv6 mix, parent-death watchdog).
             val dialsPsiphon = psiphon == "chain"
-            val ownPort = if (dialsPsiphon) {
-                if (port >= 65535) port - 1 else port + 1
-            } else {
-                port
-            }
+            val ownPort = if (dialsPsiphon) secondaryPort(port) else port
             // Ensure previous Alfred/Psiphon processes fully released local ports before rebinding.
             waitForPortsReleased(port, ownPort)
             val args = mutableListOf(
@@ -410,14 +806,14 @@ class AetherService : Service() {
             return proc
         }
 
-        /** Called automatically by ProxyInstance.init() when connecting a native AlfredCore profile. */
+        /** Called automatically by ProxyInstance.init() when connecting a native Alfred / MASQUE / Tor profile. */
         fun startForProfile(ctx: Context, aether: Aether) {
-            val port = aether.localPort.takeIf { it in 1024..65535 } ?: 10808
-            val ownPort = if (aether.psiphonMode == "chain") {
-                if (port >= 65535) port - 1 else port + 1
-            } else {
-                port
+            if (aether.isSeparateFromPsiphon()) {
+                startMasqueOrTorProfile(ctx, aether)
+                return
             }
+            val port = aether.localPort.takeIf { it in 1024..65535 } ?: 10808
+            val ownPort = if (aether.psiphonMode == "chain") secondaryPort(port) else port
             val myProc = launchCoreProcess(
                 ctx = ctx,
                 protocol = aether.protocol,
@@ -430,7 +826,6 @@ class AetherService : Service() {
                 obfsMode = aether.obfsMode,
                 serverPubkey = aether.serverPubkey,
             )
-            // Wait for the local SOCKS5 port(s) owned by this exact process to bind before sing-box dials them.
             val deadline = System.currentTimeMillis() + 25_000L
             setStatus("Waiting for 127.0.0.1:$port...")
             var portsReady = false
@@ -444,8 +839,6 @@ class AetherService : Service() {
                 Thread.sleep(100)
             }
             if (portsReady && myProc.isAlive && activeProcess === myProc) {
-                // Return immediately once local SOCKS5 ports are bound so the Connect button does not spin.
-                // Psiphon establishes in the background (~1-3s with fast TLS-OSSH/OSSH/SSH priority + auto fallback).
                 setStatus("Ready • 127.0.0.1:$port")
                 return
             }
@@ -516,27 +909,39 @@ class AetherService : Service() {
 
         /** Called automatically by ProxyInstance.close() when disconnecting. */
         fun stopNow() {
-            val (p, workDir) = synchronized(lifecycleLock) {
+            val (p, aux, workDir) = synchronized(lifecycleLock) {
                 shouldKeepAlive = false
                 psiphonTunnelEstablished = false
+                masqueOuterConnected = false
+                torBootstrapped = false
                 currentSessionId++
                 val proc = activeProcess
                 activeProcess = null
+                val auxCopy = activeAuxProcesses.reversed()
+                activeAuxProcesses.clear()
                 isRunning = false
                 val dir = lastWorkDir
                 lastArgs = null
                 lastEnv = null
-                proc to dir
+                Triple(proc, auxCopy, dir)
+            }
+            for (ap in aux) {
+                runCatching { ap.destroy() }
+                if (!waitForProcess(ap, 2000L)) {
+                    runCatching { ap.destroyForcibly() }
+                    waitForProcess(ap, 500L)
+                }
             }
             if (p != null) {
-                // Give AlfredCore enough time on SIGTERM to gracefully stop Psiphon and unlock its DB.
                 runCatching { p.destroy() }
                 val exited = waitForProcess(p, 2500L)
                 if (!exited) {
                     runCatching { p.destroyForcibly() }
                     waitForProcess(p, 500L)
                 }
-                appendLog("Stopped Alfred process.")
+            }
+            if (p != null || aux.isNotEmpty()) {
+                appendLog("Stopped Alfred / MASQUE / Tor process(es).")
             }
             if (workDir != null) {
                 reapStaleCorePids(workDir)
@@ -620,7 +1025,17 @@ class AetherService : Service() {
                 val region = intent.getStringExtra(EXTRA_REGION) ?: "AUTO"
                 val port = intent.getIntExtra(EXTRA_PORT, 10808)
                 startForegroundCompat("Running Alfred on 127.0.0.1:$port")
-                launchCoreProcess(this, protocol, psiphon, region, "turbo", port)
+                if (Aether.isMasqueOrTorProtocol(protocol)) {
+                    val entity = Aether().apply {
+                        this.protocol = protocol
+                        this.psiphonMode = "off"
+                        this.localPort = port
+                    }
+                    runCatching { startMasqueOrTorProfile(this, entity) }
+                        .onFailure { appendLog("Start failed: ${it.message}") }
+                } else {
+                    launchCoreProcess(this, protocol, psiphon, region, "turbo", port)
+                }
                 return START_STICKY
             }
             else -> {

@@ -66,8 +66,19 @@ class ProfileImports(private val host: ConfigurationFragment) {
             R.id.action_import_file -> host.startFilesForResult(importFiles, "*/*")
             R.id.action_add_serverless_presets -> addServerlessPresets()
             else -> {
-                val editor = editorFor(item.itemId) ?: return false
-                host.startActivity(Intent(host.requireContext(), editor))
+                val preset = aetherPresetFor(item.itemId)
+                if (preset != null) {
+                    val (proto, defaultName) = preset
+                    host.startActivity(
+                        Intent(host.requireContext(), io.nekohasekai.sagernet.ui.profile.AetherSettingsActivity::class.java)
+                            .putExtra(io.nekohasekai.sagernet.ui.profile.AetherSettingsActivity.EXTRA_DEFAULT_PROTOCOL, proto)
+                            .putExtra(io.nekohasekai.sagernet.ui.profile.AetherSettingsActivity.EXTRA_DEFAULT_PSIPHON, "off")
+                            .putExtra(io.nekohasekai.sagernet.ui.profile.AetherSettingsActivity.EXTRA_DEFAULT_NAME, defaultName)
+                    )
+                } else {
+                    val editor = editorFor(item.itemId) ?: return false
+                    host.startActivity(Intent(host.requireContext(), editor))
+                }
             }
         }
         return true
@@ -96,6 +107,16 @@ class ProfileImports(private val host: ConfigurationFragment) {
                 if (host.view != null) host.snackbar(msg).show()
             }
         }
+    }
+
+    private fun aetherPresetFor(itemId: Int): Pair<String, String>? = when (itemId) {
+        R.id.action_new_aether_masque_h3 -> "masque-h3" to "Alfred · MASQUE HTTP/3"
+        R.id.action_new_aether_masque_h2 -> "masque-h2" to "Alfred · MASQUE HTTP/2"
+        R.id.action_new_aether_masque_in_masque -> "masque-in-masque" to "Alfred · MASQUE-in-MASQUE"
+        R.id.action_new_aether_tor_only -> "tor-only" to "Alfred · Tor"
+        R.id.action_new_aether_warp_in_tor -> "warp-in-tor" to "Alfred · WARP → Tor"
+        R.id.action_new_aether_tor_warp -> "tor-warp" to "Alfred · Tor → MASQUE H2"
+        else -> null
     }
 
     private fun editorFor(itemId: Int): Class<*>? = when (itemId) {

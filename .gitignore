@@ -22,3 +22,7 @@ local.properties
 
 # python bytecode
 __pycache__/
+
+# fetched/built by CI (.github/actions/masque-tor)
+/app/src/main/jniLibs/*/libmasque.so
+/app/src/main/jniLibs/*/libtor.so
