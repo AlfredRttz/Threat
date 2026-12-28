@@ -656,8 +656,8 @@ class AetherService : Service() {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
         val notif = builder
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle("Alfred (WireGuard + Psiphon)")
+            .setSmallIcon(io.nekohasekai.sagernet.R.drawable.ic_throne_tile)
+            .setContentTitle("Threat · Alfred")
             .setContentText(text)
             .setContentIntent(openIntent)
             .setOngoing(true)
