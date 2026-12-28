@@ -35,23 +35,38 @@ runs:
         python3 "$GITHUB_WORKSPACE/buildScript/patch_usque_upstream.py" "$USQUE_DIR"
         cd "$USQUE_DIR"
         go vet ./api/...
+        NDK_BIN=""
+        if [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+          LATEST_NDK=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" | sort -V | tail -n 1)
+          if [ -n "$LATEST_NDK" ]; then
+            NDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/$LATEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          fi
+        fi
         build_abi() {
-          local abi="$1" arch="$2" goarm="${3:-}"
+          local abi="$1" arch="$2" cc_name="${3:-}" goarm="${4:-}"
           local out="$GITHUB_WORKSPACE/app/src/main/jniLibs/$abi/libmasque.so"
           mkdir -p "$(dirname "$out")"
-          if [ -n "$goarm" ]; then
-            CGO_ENABLED=0 GOOS=android GOARCH="$arch" GOARM="$goarm" \
-              go build -trimpath -ldflags="-s -w" -o "$out" .
-          else
+          if [ -z "$cc_name" ]; then
             CGO_ENABLED=0 GOOS=android GOARCH="$arch" \
               go build -trimpath -ldflags="-s -w" -o "$out" .
+          elif [ -n "$NDK_BIN" ] && [ -x "$NDK_BIN/$cc_name" ]; then
+            if [ -n "$goarm" ]; then
+              CGO_ENABLED=1 GOOS=android GOARCH="$arch" GOARM="$goarm" CC="$NDK_BIN/$cc_name" \
+                go build -trimpath -ldflags="-s -w" -o "$out" .
+            else
+              CGO_ENABLED=1 GOOS=android GOARCH="$arch" CC="$NDK_BIN/$cc_name" \
+                go build -trimpath -ldflags="-s -w" -o "$out" .
+            fi
+          else
+            echo "::error::Android NDK clang not found for $abi ($cc_name)"
+            exit 1
           fi
           chmod 755 "$out"
           ls -lh "$out"
         }
         build_abi arm64-v8a arm64
-        build_abi armeabi-v7a arm 7
-        build_abi x86_64 amd64
+        build_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
+        build_abi x86_64 amd64 x86_64-linux-android24-clang
         rm -rf "$USQUE_DIR"
     - name: Fetch libtor.so (Tor Expert Bundle 16.0.4)
       if: steps.cache.outputs.cache-hit != 'true'
