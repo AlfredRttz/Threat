@@ -71,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="reing-b${GITHUB_RUN_NUMBER}"
+          TAG="reing-b$((GITHUB_RUN_NUMBER + 2))"
           gh release create "$TAG" dist/*.apk \
-            --title "ReiNg - Build #${GITHUB_RUN_NUMBER}" \
-            --notes "ReiNg signed release APK (based on ThroneForAndroid GPL-3.0, featuring Alfred v0.9.12, AlfredSni Go dialMode engine, Serverless direct bypass presets, and Doze/keepalive optimizations)."
+            --title "ReiNg - Build #$((GITHUB_RUN_NUMBER + 2))" \
+            --notes "ReiNg signed release APK (based on ThroneForAndroid GPL-3.0, featuring Alfred v0.9.13 with fixed Psiphon compatibility, brown ReiNg logo, AlfredSni Go dialMode engine, Serverless direct bypass presets, and Doze/keepalive optimizations)."

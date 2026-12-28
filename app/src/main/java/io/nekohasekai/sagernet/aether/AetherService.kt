@@ -257,7 +257,7 @@ class AetherService : Service() {
             }
             val entriesFile = if (psiphon == "chain" || psiphon == "only") ensurePsiphonEntries(ctx, workDir) else null
 
-            // AlfredCore v0.9.12 CLI (smart TLS-OSSH/OSSH/SSH priority + auto all-protocol fallback, WG-ready fast Psiphon, notice watchdog + BoltDB self-heal, parent-death watchdog).
+            // AlfredCore v0.9.13 CLI (all-protocol Psiphon compatibility + 45s/60s watchdog, 20s/5s WG probe tolerance, Iran mobile WARP ports + IPv6 mix, parent-death watchdog).
             val dialsPsiphon = psiphon == "chain"
             val ownPort = if (dialsPsiphon) {
                 if (port >= 65535) port - 1 else port + 1
