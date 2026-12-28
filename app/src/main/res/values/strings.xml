@@ -661,7 +661,7 @@
     <string name="edit_as_json">Edit as JSON</string>
     <string name="raw_json_invalid">The JSON is not a valid profile of this type</string>
     <string name="project_website">Project website</string>
-    <string name="support_throne">Support Throne</string>
+    <string name="support_throne">Support ReiNg</string>
     <string name="tri_state_default">Keep default</string>
     <string name="tri_state_on">On</string>
     <string name="tri_state_off">Off</string>
@@ -923,7 +923,7 @@
     <string name="route_import_clipboard_profile">Import routing profile \"%s\" from the clipboard?</string>
     <string name="route_import_clipboard_rules">Import a routing rule list from the clipboard?</string>
     <string name="route_import_paste_title">Import routing profile</string>
-    <string name="route_import_paste_hint">Paste a Throne route link, a remoteRoute link, a base64 blob, or a JSON rule array</string>
+    <string name="route_import_paste_hint">Paste a ReiNg route link, a remoteRoute link, a base64 blob, or a JSON rule array</string>
     <string name="route_import_invalid_title">Invalid input</string>
     <string name="route_import_invalid">Could not import this routing profile:\n%s</string>
     <string name="route_import_warnings_title">Imported with warnings</string>
@@ -1767,7 +1767,7 @@
     <string name="backup_creating">Creating backup…</string>
     <string name="backup_created">Backup created. Included: %s</string>
     <string name="backup_failed">Failed to create the backup: %s</string>
-    <string name="backup_open_label">Restore Throne backup</string>
+    <string name="backup_open_label">Restore ReiNg backup</string>
 
     <string name="backup_restore_title">Restore backup</string>
     <string name="backup_restore_header">Backup created on %1$s (%2$s).\nSelect which parts to restore:</string>
@@ -1781,11 +1781,11 @@
     <string name="backup_restore_select_part">Select at least one part to restore.</string>
     <string name="backup_reading">Reading the backup…</string>
     <string name="backup_restoring">Restoring…</string>
-    <string name="backup_restored">Backup restored successfully. Throne will now restart for the changes to take effect.</string>
-    <string name="backup_restored_warnings">Backup restored. Throne will now restart for the changes to take effect.\n\nNotes:\n%s</string>
+    <string name="backup_restored">Backup restored successfully. ReiNg will now restart for the changes to take effect.</string>
+    <string name="backup_restored_warnings">Backup restored. ReiNg will now restart for the changes to take effect.\n\nNotes:\n%s</string>
     <string name="backup_restore_failed">Restore failed: %s</string>
 
-    <string name="backup_error_not_backup">Not a valid Throne backup file.</string>
+    <string name="backup_error_not_backup">Not a valid ReiNg backup file.</string>
     <string name="backup_error_version">Unsupported backup format version: %d.\nThis backup may have been created with a newer version of the application.</string>
     <string name="backup_error_corrupt">The backup file is damaged or incomplete.</string>
     <string name="backup_error_nothing">This backup file does not contain any restorable data.</string>
@@ -1857,7 +1857,7 @@
     <string name="update_channel_stable">Channel: stable releases</string>
     <string name="update_channel_beta">Channel: stable and pre-releases</string>
     <string name="update_checking">Checking for updates…</string>
-    <string name="update_up_to_date">Throne is up to date</string>
+    <string name="update_up_to_date">ReiNg is up to date</string>
     <string name="update_check_failed">Could not check for updates</string>
     <string name="update_current_version">Current version: %s</string>
     <string name="update_new_version">New version: %s</string>
@@ -1875,7 +1875,7 @@
     <string name="update_action_close">Close</string>
     <string name="update_action_skip">Skip this version</string>
     <string name="update_downloading">Downloading the update</string>
-    <string name="update_downloading_x">Downloading Throne %s</string>
+    <string name="update_downloading_x">Downloading ReiNg %s</string>
     <string name="update_progress">%1$s / %2$s</string>
     <string name="update_verifying">Verifying the update…</string>
     <string name="update_installing">Installing the update…</string>
@@ -1887,13 +1887,13 @@
     <string name="update_error_package">The download is not an update of this app.</string>
     <string name="update_error_version">The download does not have the expected version.</string>
     <string name="update_error_signature">The download is signed with a different key than this build, so Android cannot install it as an update. Back up, uninstall this build and install the release from GitHub.</string>
-    <string name="update_error_pin">The download is not signed with the Throne release key.</string>
+    <string name="update_error_pin">The download is not signed with the ReiNg release key.</string>
     <string name="update_install_cancelled">The installation was cancelled.</string>
     <string name="update_install_failed">The installation failed: %s</string>
     <string name="update_permission_title">Allow installing updates</string>
-    <string name="update_permission_message">To update itself, Throne needs the permission to install apps. Enable it for Throne on the next screen, then come back.</string>
+    <string name="update_permission_message">To update itself, ReiNg needs the permission to install apps. Enable it for ReiNg on the next screen, then come back.</string>
     <string name="update_notification_channel">App updates</string>
-    <string name="update_notification_available">Throne %s is available</string>
+    <string name="update_notification_available">ReiNg %s is available</string>
     <string name="update_notification_available_text">Tap to see the update</string>
     <string name="update_notification_ready">The update is ready</string>
     <string name="update_notification_tap_install">Tap to install</string>
@@ -1912,7 +1912,7 @@
     <string name="log_hide_destinations">Hide destinations</string>
     <string name="log_saved">Logs saved</string>
     <string name="log_export_failed">Log export failed: %s</string>
-    <string name="log_crash_title">Throne crashed</string>
+    <string name="log_crash_title">ReiNg crashed</string>
 
     <!-- platform: Wi-Fi rules, notification, battery, widgets, package pickers -->
     <string name="not_now">Not now</string>
@@ -1920,8 +1920,8 @@
 
     <!-- Wi-Fi rules -->
     <string name="wifi_permission_title">Wi-Fi rules</string>
-    <string name="wifi_permission_message">Rules that match a Wi-Fi name (SSID) or access point (BSSID) need precise location access: Android hides the connected Wi-Fi from apps without it. Throne only reads the connected network, never your location.</string>
-    <string name="wifi_permission_background_message">The VPN keeps running while Throne is closed, so Wi-Fi rules also need location access all the time. Choose \"Allow all the time\" on the next screen.</string>
+    <string name="wifi_permission_message">Rules that match a Wi-Fi name (SSID) or access point (BSSID) need precise location access: Android hides the connected Wi-Fi from apps without it. ReiNg only reads the connected network, never your location.</string>
+    <string name="wifi_permission_background_message">The VPN keeps running while ReiNg is closed, so Wi-Fi rules also need location access all the time. Choose \"Allow all the time\" on the next screen.</string>
     <string name="wifi_location_off_message">Location is turned off, and Android hides the Wi-Fi name while it is off. Turn location on for Wi-Fi rules to match.</string>
     <string name="wifi_permission_settings_message">Location access is denied. Allow it in the app settings for Wi-Fi rules to match.</string>
     <string name="wifi_permission_continue">Continue</string>
@@ -1940,11 +1940,11 @@
     <string name="notification_permission">Notifications</string>
     <string name="notification_permission_allowed">Allowed</string>
     <string name="notification_permission_blocked">Blocked: the service notification and its buttons are hidden. Tap to allow.</string>
-    <string name="notification_permission_rationale">Throne shows a notification while the VPN runs, with buttons to stop it and to switch servers. Allow notifications to see it.</string>
+    <string name="notification_permission_rationale">ReiNg shows a notification while the VPN runs, with buttons to stop it and to switch servers. Allow notifications to see it.</string>
 
     <!-- Battery -->
-    <string name="battery_prompt_title">Keep Throne running</string>
-    <string name="battery_prompt_message">Android may stop or delay apps in the background to save battery. Let Throne run without battery optimization so the VPN stays connected with the screen off and switching servers from the notification, tile or widget keeps working.</string>
+    <string name="battery_prompt_title">Keep ReiNg running</string>
+    <string name="battery_prompt_message">Android may stop or delay apps in the background to save battery. Let ReiNg run without battery optimization so the VPN stays connected with the screen off and switching servers from the notification, tile or widget keeps working.</string>
     <string name="battery_prompt_allow">Allow</string>
     <string name="battery_prompt_later">You can allow this later in Settings › General › Battery optimization</string>
     <string name="battery_optimization">Battery optimization</string>
@@ -1953,29 +1953,29 @@
     <string name="battery_state_restricted">Restricted by the system: background starts are blocked</string>
     <string name="battery_settings_missing">This device has no battery optimization settings</string>
     <string name="oem_background">Background &amp; auto-start</string>
-    <string name="oem_background_summary">Device-specific settings that can stop Throne in the background</string>
+    <string name="oem_background_summary">Device-specific settings that can stop ReiNg in the background</string>
 
     <!-- Always-on VPN -->
     <string name="always_on_vpn">Always-on VPN</string>
     <string name="always_on_vpn_off">Off. Set it in the system VPN settings</string>
-    <string name="always_on_vpn_on">On: Android starts Throne in VPN mode by itself</string>
+    <string name="always_on_vpn_on">On: Android starts ReiNg in VPN mode by itself</string>
     <string name="always_on_vpn_lockdown">On, blocking connections without VPN</string>
     <string name="always_on_vpn_unknown">Set it in the system VPN settings</string>
     <string name="always_on_vpn_no_profile">Always-on VPN has no profile</string>
-    <string name="always_on_vpn_no_profile_text">Select a profile in Throne; until then the always-on VPN cannot connect.</string>
+    <string name="always_on_vpn_no_profile_text">Select a profile in ReiNg; until then the always-on VPN cannot connect.</string>
     <string name="auto_connect_superseded">Superseded by the always-on VPN</string>
     <string name="vpn_settings_missing">This device has no VPN settings screen</string>
 
     <!-- Kill switch -->
     <string name="kill_switch">Kill switch</string>
-    <string name="kill_switch_summary">In VPN mode, block all traffic outside Throne, even with no profile on</string>
+    <string name="kill_switch_summary">In VPN mode, block all traffic outside ReiNg, even with no profile on</string>
     <string name="kill_switch_blocking">Kill switch is blocking traffic</string>
     <string name="kill_switch_disable">Disable kill switch</string>
     <string name="kill_switch_blocks_request">The kill switch blocks this request while no profile is running.</string>
 
     <!-- VPN consent -->
     <string name="vpn_dialog_missing_title">VPN confirmation unavailable</string>
-    <string name="vpn_dialog_missing_message">This device has no screen to confirm VPN access, so Throne cannot ask for it. Grant it once over adb:\n\nadb shell appops set %1$s ACTIVATE_VPN allow\n\nor switch the service mode to \"Proxy only\".</string>
+    <string name="vpn_dialog_missing_message">This device has no screen to confirm VPN access, so ReiNg cannot ask for it. Grant it once over adb:\n\nadb shell appops set %1$s ACTIVATE_VPN allow\n\nor switch the service mode to \"Proxy only\".</string>
     <string name="vpn_dialog_use_proxy">Use proxy mode</string>
     <string name="vpn_dialog_copy_command">Copy command</string>
 
@@ -2133,7 +2133,7 @@
     <string name="diagnostics_contention">Lock contention</string>
     <string name="diagnostics_contention_sum">Records where goroutines wait on locks and channels.</string>
     <string name="diagnostics_trace">Execution trace (larger file)</string>
-    <string name="diagnostics_include_logs">Include Throne logs</string>
+    <string name="diagnostics_include_logs">Include ReiNg logs</string>
     <string name="diagnostics_include_logs_sum">Logs contain visited domains and server addresses.</string>
     <string name="diagnostics_start">Start</string>
     <string name="diagnostics_save">Save…</string>
@@ -2291,8 +2291,8 @@
         <item quantity="other">Only the first user of %1$d was imported.</item>
     </plurals>
     <string name="validation_import_xray_unstorable">A VLESS profile cannot store this setting, so it was ignored. Such an outbound is kept as written only when nothing else in it needs fixing.</string>
-    <string name="validation_import_xray_rename_protects">Rename this key to \"%1$s\": Throne reads only that spelling, and dropping its value would weaken the connection\'s security.</string>
-    <string name="validation_import_xray_rename">Rename this key to \"%1$s\": Throne reads only that spelling, so its value was ignored.</string>
+    <string name="validation_import_xray_rename_protects">Rename this key to \"%1$s\": ReiNg reads only that spelling, and dropping its value would weaken the connection\'s security.</string>
+    <string name="validation_import_xray_rename">Rename this key to \"%1$s\": ReiNg reads only that spelling, so its value was ignored.</string>
     <string name="validation_import_xray_verbatim">Imported as a custom Xray outbound to keep %1$s, which a VLESS profile would drop.</string>
     <string name="validation_import_json_syntax">Not valid JSON: %1$s at line %2$s, column %3$s.</string>
     <string name="validation_import_json_unrecognized">Not a sing-box, Xray, SIP008 or Clash config.</string>
@@ -2399,7 +2399,7 @@
     <string name="validation_xray_extra_top_level_ignored">Xray reads only host, path and mode next to extra, so these keys were ignored.</string>
     <string name="validation_xray_finalmask_json">The finalmask value is not valid JSON (%1$s), so it was ignored.</string>
     <string name="validation_xray_finalmask_object">The finalmask value must be a JSON object, so it was ignored.</string>
-    <string name="validation_xray_network">Throne does not support the Xray transport \"%1$s\". Use raw, xhttp, ws, httpupgrade, grpc, kcp or xdrive.</string>
+    <string name="validation_xray_network">ReiNg does not support the Xray transport \"%1$s\". Use raw, xhttp, ws, httpupgrade, grpc, kcp or xdrive.</string>
     <string name="validation_xray_security">Xray does not support the security \"%1$s\". Use none, tls or reality.</string>
     <string name="validation_xray_reality_network">REALITY works only with the raw, xhttp or grpc transport.</string>
     <string name="validation_xray_reality_hellogolang">REALITY cannot use the hellogolang fingerprint; choose another one.</string>
@@ -2521,7 +2521,7 @@
     <string name="validation_system_interface_android">Not available on Android: the built-in network stack is used</string>
     <string name="validation_wg_unknown_setting">Unknown setting, ignored.</string>
     <string name="validation_wg_peer_sections">Only one of the %1$s [Peer] sections is used.</string>
-    <string name="validation_wg_allowed_ips_ignored">Ignored; Throne sends all traffic of this profile through the tunnel.</string>
+    <string name="validation_wg_allowed_ips_ignored">Ignored; ReiNg sends all traffic of this profile through the tunnel.</string>
     <string name="validation_wg_no_endpoint">The [Peer] section has no Endpoint such as vpn.example.com:51820.</string>
     <string name="validation_wg_peers">Only the first of the %1$s peers is used.</string>
     <string name="validation_wg_address_required">At least one local address is required, for example 10.0.0.2/32.</string>
@@ -2555,7 +2555,7 @@
     <string name="validation_oc_reported_os_unknown">Unknown reported OS, ignored: %1$s</string>
     <string name="validation_oc_token_mode_unsupported">Unsupported token mode, ignored: %1$s</string>
     <string name="validation_oc_form_entry_format">Expected --form-entry=FORM:OPTION=VALUE, ignored: %1$s</string>
-    <string name="validation_oc_proxy_ignored">Configure a proxy through Throne\'s chain instead, ignored: %1$s</string>
+    <string name="validation_oc_proxy_ignored">Configure a proxy through ReiNg\'s chain instead, ignored: %1$s</string>
     <string name="validation_oc_option_unknown">Unknown OpenConnect option, ignored: %1$s</string>
     <string name="validation_oc_dpd_raised">Raised %1$s %2$s to 2s, the shortest interval the endpoint uses.</string>
     <string name="validation_oc_anyconnect_dtd">An AnyConnect profile carrying a DTD is not accepted.</string>
@@ -2668,10 +2668,10 @@
     <string name="validation_custom_xray_reverse">Removed the reverse proxy from the imported configuration: it would let the server reach this device and its network.</string>
     <string name="validation_custom_inbound_removed">Removed this inbound from the imported configuration: it could let other devices connect through this device. Only tun inbounds and local proxies that listen on 127.0.0.1 or ::1 are kept.</string>
     <string name="validation_custom_clash_api">Removed the Clash API from the imported configuration: web pages and programs on this device could use it to control the core, and its external_ui setting downloads files.</string>
-    <string name="validation_custom_v2ray_api">Removed the V2Ray API from the imported configuration: Throne\'s core is built without it and would not start, and it would open a statistics port on this device.</string>
-    <string name="validation_custom_xray_inbounds">Removed the inbounds from the imported configuration: Throne adds its own local inbound, and these could let other devices connect through this device.</string>
-    <string name="validation_custom_xray_env">Removed the environment variables from the imported configuration: they would apply to Throne\'s core and to the programs it starts.</string>
-    <string name="validation_custom_xray_geodata">Removed the geodata updater from the imported configuration: it would download files from addresses the sender chose and replace files in Throne\'s folder.</string>
+    <string name="validation_custom_v2ray_api">Removed the V2Ray API from the imported configuration: ReiNg\'s core is built without it and would not start, and it would open a statistics port on this device.</string>
+    <string name="validation_custom_xray_inbounds">Removed the inbounds from the imported configuration: ReiNg adds its own local inbound, and these could let other devices connect through this device.</string>
+    <string name="validation_custom_xray_env">Removed the environment variables from the imported configuration: they would apply to ReiNg\'s core and to the programs it starts.</string>
+    <string name="validation_custom_xray_geodata">Removed the geodata updater from the imported configuration: it would download files from addresses the sender chose and replace files in ReiNg\'s folder.</string>
     <string name="validation_custom_xray_webhook">Removed the webhook from this routing rule: it would send the details of every matching connection to an address the sender chose.</string>
     <string name="validation_autoselector_countries">Use two-letter country codes separated by commas, for example DE,NL,FR; put ! before a code to exclude that country, for example !RU.</string>
     <string name="validation_chain_empty">Add at least one profile to the chain.</string>
@@ -2915,14 +2915,14 @@
     <string name="route_tester_steps">Matched rules</string>
     <string name="route_tester_rule">Rule %1$d</string>
     <string name="route_tester_rule_named">“%1$s”</string>
-    <string name="route_tester_xray_bridge">Xray bridge (Throne)</string>
-    <string name="route_tester_sniff">Sniff (Throne)</string>
-    <string name="route_tester_resolve">Domain resolve (Throne)</string>
-    <string name="route_tester_dns_hijack">DNS hijack (Throne)</string>
-    <string name="route_tester_dns_in_guard">DNS inbound guard (Throne)</string>
+    <string name="route_tester_xray_bridge">Xray bridge (ReiNg)</string>
+    <string name="route_tester_sniff">Sniff (ReiNg)</string>
+    <string name="route_tester_resolve">Domain resolve (ReiNg)</string>
+    <string name="route_tester_dns_hijack">DNS hijack (ReiNg)</string>
+    <string name="route_tester_dns_in_guard">DNS inbound guard (ReiNg)</string>
     <string name="route_tester_adblock" translatable="false">AdBlock</string>
-    <string name="route_tester_tunnel_gate">Tunnel gate (Throne)</string>
-    <string name="route_tester_block_final">Block the rest (Throne)</string>
+    <string name="route_tester_tunnel_gate">Tunnel gate (ReiNg)</string>
+    <string name="route_tester_block_final">Block the rest (ReiNg)</string>
     <string name="route_tester_action_route_to">Route to %1$s</string>
     <string name="route_tester_action_bypass_to">Bypass to %1$s</string>
     <string name="route_tester_action_route_options">Route options</string>
@@ -3060,8 +3060,8 @@
     <string name="validation_route_outbound_selector">Autoselector profiles cannot be used as route rule outbound. They are inherently too heavy to be used as auxiliary outbounds.</string>
     <string name="validation_route_outbound_chain_selector">Routing rules cannot use the chain \"%1$s\": it holds an auto selector, so it can only be started. Pick another outbound.</string>
     <string name="route_outbound_chain_selector">The routing profile sends traffic to %1$s, which holds an auto selector; such a chain can only be started, not used in routing rules</string>
-    <string name="xray_full_config_tag_clash">The custom Xray config uses the tag \"%1$s\", which Throne also generates for another Xray profile; rename it in the custom config</string>
-    <string name="xray_full_config_selector_clash">The custom Xray config\'s selector \"%1$s\" also matches \"%2$s\", which Throne generates for another Xray profile; make the selector more specific in the custom config</string>
+    <string name="xray_full_config_tag_clash">The custom Xray config uses the tag \"%1$s\", which ReiNg also generates for another Xray profile; rename it in the custom config</string>
+    <string name="xray_full_config_selector_clash">The custom Xray config\'s selector \"%1$s\" also matches \"%2$s\", which ReiNg generates for another Xray profile; make the selector more specific in the custom config</string>
     <string name="grp_filter_countries">Countries</string>
     <string name="grp_filter_countries_tip">Exit countries to keep, e.g. HK,JP, or to remove, e.g. !RU.</string>
     <string name="grp_filter_countries_hint">e.g. HK,JP or !RU</string>
@@ -3583,18 +3583,18 @@
     <string name="scan_resolver_editor_takes">The open editor of \"%1$s\" now takes resolvers from the IP list \"%2$s\"; save the profile there to keep it.</string>
     <string name="scan_resolver_profile_store_failed">Failed to store the profile.</string>
     <string name="scan_resolver_profile_takes">\"%1$s\" now takes resolvers from the IP list \"%2$s\".</string>
-    <string name="validation_clash_shadowtls_chain">Throne runs %1$s over ShadowTLS as a chain: add a ShadowTLS profile for this server, then a chain with that profile first and a %1$s profile with TLS off second.</string>
+    <string name="validation_clash_shadowtls_chain">ReiNg runs %1$s over ShadowTLS as a chain: add a ShadowTLS profile for this server, then a chain with that profile first and a %1$s profile with TLS off second.</string>
     <string name="validation_clash_tls_wrapper">%1$s inside %2$s is not supported.</string>
     <string name="validation_import_tt_tls_profile">sing-box has no such TLS fingerprint, so the default one is sent.</string>
-    <string name="validation_import_singbox_unstorable">Throne cannot store these settings, so they were ignored: %1$s.</string>
+    <string name="validation_import_singbox_unstorable">ReiNg cannot store these settings, so they were ignored: %1$s.</string>
     <string name="validation_import_tt_subscription">TrustTunnel subscription</string>
     <string name="validation_import_clash_provider_linked">The proxy-provider \"%1$s\" was not downloaded; add it as a subscription: %2$s</string>
     <string name="validation_import_clash_provider_unread">The proxy-provider \"%1$s\" was not read.</string>
     <string name="validation_import_clash_dialer_proxy">This profile connects to the server directly, not through \"%1$s\". To keep that, build a chain profile with \"%1$s\" first and this profile last.</string>
     <string name="validation_import_wrapped_link">This link adds a subscription in another app; it was not added here.</string>
-    <string name="validation_import_wrapped_encrypted">This %1$s:// link is encrypted for that app, so Throne cannot read it. Ask your provider for the plain subscription URL.</string>
+    <string name="validation_import_wrapped_encrypted">This %1$s:// link is encrypted for that app, so ReiNg cannot read it. Ask your provider for the plain subscription URL.</string>
     <string name="validation_import_wrapped_no_url">This %1$s:// link carries no http or https subscription URL.</string>
-    <string name="validation_hwid_required">%1$s serves its profiles only to apps that send this device\'s ID (HWID), so the group was left unchanged. Throne sends it only for the subscriptions you allow.</string>
+    <string name="validation_hwid_required">%1$s serves its profiles only to apps that send this device\'s ID (HWID), so the group was left unchanged. ReiNg sends it only for the subscriptions you allow.</string>
     <string name="validation_hwid_send_action">Send HWID for this subscription</string>
     <string name="validation_hwid_limit">%1$s refused this device because the subscription\'s device limit is reached, so the group was left unchanged. Remove a device in your provider\'s panel or bot, then update the group.</string>
     <string name="validation_hwid_blocked">%1$s blocked this device, so the group was left unchanged.</string>
@@ -3621,26 +3621,26 @@
     <string name="validation_hysteria_xray_remote_ips">sing-box hops between ports only, so these addresses were dropped.</string>
     <string name="validation_masque_link_sign_in">This link signs in with a header other than Basic. Create a MASQUE IP profile and add that header under Extra headers.</string>
     <string name="validation_masque_link_no_key">The link has no WARP device key. Create a MASQUE profile and use Generate WARP identity instead.</string>
-    <string name="validation_masque_link_generic">Ignored; Throne opens a WARP tunnel with Cloudflare\'s own request, without custom headers, host or path.</string>
-    <string name="validation_masque_l4proxy">Throne has no TCP-only proxy mode, so this runs as a full MASQUE tunnel, UDP included.</string>
-    <string name="validation_masque_uri">Throne always opens the tunnel at https://cloudflareaccess.com, so a server that needs this address refuses it.</string>
+    <string name="validation_masque_link_generic">Ignored; ReiNg opens a WARP tunnel with Cloudflare\'s own request, without custom headers, host or path.</string>
+    <string name="validation_masque_l4proxy">ReiNg has no TCP-only proxy mode, so this runs as a full MASQUE tunnel, UDP included.</string>
+    <string name="validation_masque_uri">ReiNg always opens the tunnel at https://cloudflareaccess.com, so a server that needs this address refuses it.</string>
     <string name="validation_masque_client_path_slash">Must start with /.</string>
     <string name="validation_masque_client_path_chars">Use printable ASCII characters without spaces.</string>
     <string name="validation_masque_client_path_expression">Close each {expression}, name a variable in it and use no + # . / or ; operator.</string>
     <string name="validation_masque_client_auth_header">The user name and password replace this Authorization header.</string>
     <string name="validation_masque_client_utls_quic">HTTP/3 cannot use a uTLS fingerprint, so it is ignored; choose HTTP/2 or HTTP/1.1 to use it.</string>
-    <string name="validation_masque_client_dropped">Not imported; Throne runs the tunnel on its own stack and advertises no routes.</string>
+    <string name="validation_masque_client_dropped">Not imported; ReiNg runs the tunnel on its own stack and advertises no routes.</string>
     <string name="validation_http_version_tls">HTTP/3 needs TLS.</string>
     <string name="validation_http2_version_tls">HTTP/2 without fallback needs TLS.</string>
     <string name="validation_http_version_path">Only HTTP/1.1 sends a path or a Host header; choose Auto or HTTP/1.1.</string>
     <string name="validation_wg_warp_no_key">This link has no WARP key: the app it was made for registers a WARP device itself. Create a WireGuard profile and use Generate WARP config instead.</string>
-    <string name="validation_wg_warp_endpoint">The link lets the app pick a WARP endpoint; Throne uses %1$s:%2$s. If it does not connect, use Find WARP endpoint in the editor.</string>
+    <string name="validation_wg_warp_endpoint">The link lets the app pick a WARP endpoint; ReiNg uses %1$s:%2$s. If it does not connect, use Find WARP endpoint in the editor.</string>
     <string name="validation_wg_obfs_unknown">Unknown obfuscation, ignored; the server may not accept the connection without it.</string>
     <string name="validation_wg_obfs_param">Not a JSON object, so the AmneziaWG settings in it cannot be read.</string>
     <string name="validation_wg_counter_tag">The &lt;c&gt; counter tag became &lt;r 4&gt;, four random bytes: the core has no counter, and the server does not check these packets.</string>
     <string name="validation_wg_noise_mode">This noise mode is not available, so it was ignored.</string>
-    <string name="validation_wg_noise_packets">Throne sends at most five special packets, as I1 to I5; the rest were ignored.</string>
-    <string name="validation_wg_masquerade">Throne cannot build this masquerade packet, so none is sent; the server does not need it.</string>
+    <string name="validation_wg_noise_packets">ReiNg sends at most five special packets, as I1 to I5; the rest were ignored.</string>
+    <string name="validation_wg_masquerade">ReiNg cannot build this masquerade packet, so none is sent; the server does not need it.</string>
     <string name="dnstt_handshake_timeout">Handshake timeout</string>
     <string name="dnstt_resolvers_hint">One per line. Empty uses the system resolver. A tls:// or https:// line takes sni, fp, alpn and insecure options, as in ?sni=dns.example&amp;fp=chrome</string>
     <string name="validation_dnstt_mtu_domain">Each query would carry %1$s bytes, fewer than the %2$s the tunnel needs: use a shorter domain.</string>
@@ -3656,7 +3656,7 @@
     <string name="mieru_preset_fragment_first_packet">Fragment First Packet</string>
     <string name="mieru_preset_fragment_first_packet_tip">Splits each connection\'s first packet, for DPI that inspects it.</string>
     <string name="validation_mieru_binding_protocol">Write /TCP or /UDP after the port.</string>
-    <string name="validation_mieru_hashed_password">The configuration holds only a hashed password; Throne needs the password itself.</string>
+    <string name="validation_mieru_hashed_password">The configuration holds only a hashed password; ReiNg needs the password itself.</string>
     <string name="validation_mieru_dialer">The SOCKS5 dialer was not imported; chain a SOCKS5 profile in front instead.</string>
     <plurals name="validation_mieru_more_profiles">
         <item quantity="one">The configuration has %1$d more profile; only the active one was imported.</item>
@@ -3668,7 +3668,7 @@
     </plurals>
     <string name="validation_ovpn_scramble">`scramble` is a patched OpenVPN obfuscation that the OpenVPN endpoint does not implement, so the server would refuse every connection.</string>
     <string name="validation_ovpn_note_proxy">`%1$s` was ignored, so this profile connects to the server directly. To keep the proxy, add it as its own profile and build a chain profile with the proxy first and this profile last.</string>
-    <string name="validation_ss_shadow_tls_steps">Throne runs Shadowsocks over ShadowTLS as a chain: add a ShadowTLS profile for this server, then a chain with that profile first and a Shadowsocks profile with this method and password second.</string>
+    <string name="validation_ss_shadow_tls_steps">ReiNg runs Shadowsocks over ShadowTLS as a chain: add a ShadowTLS profile for this server, then a chain with that profile first and a Shadowsocks profile with this method and password second.</string>
     <string name="validation_ss_xray_stream">sing-box\'s Shadowsocks has no Xray transports or TLS. Import the server\'s Xray configuration instead.</string>
     <string name="validation_uot_version_reset">Unknown UDP over TCP version, so version 2 was used. Use 1 or 2.</string>
     <string name="validation_ss_clash_uot_version">Unknown UDP over TCP version. Use 1 or 2.</string>
@@ -3685,11 +3685,11 @@
     <string name="validation_snell_clash_mode">The mode is used only by Snell v6; set the version to 6 or remove the mode.</string>
     <string name="validation_ssh_link_private_key">The private key is neither a PEM block nor base64 of one, so it was ignored.</string>
     <string name="outbound_network">Traffic</string>
-    <string name="validation_reality_pqv_singbox">sing-box cannot verify the REALITY ML-DSA-65 key, and ignoring it would weaken the server check. Throne runs %1$s only on sing-box.</string>
+    <string name="validation_reality_pqv_singbox">sing-box cannot verify the REALITY ML-DSA-65 key, and ignoring it would weaken the server check. ReiNg runs %1$s only on sing-box.</string>
     <string name="validation_trusttunnel_tls_profile">Unknown TLS profile.</string>
-    <string name="validation_trusttunnel_tls_profile_openssl">Throne has no OpenSSL fingerprint, so the default one is used.</string>
+    <string name="validation_trusttunnel_tls_profile_openssl">ReiNg has no OpenSSL fingerprint, so the default one is used.</string>
     <string name="validation_trusttunnel_subscription_only">This link holds only a subscription address; add that address as a subscription, or ask your provider for a full link.</string>
-    <string name="validation_trusttunnel_clash_cwnd">Throne\'s TrustTunnel has no cwnd or bbr-profile option, so the core\'s defaults are used.</string>
+    <string name="validation_trusttunnel_clash_cwnd">ReiNg\'s TrustTunnel has no cwnd or bbr-profile option, so the core\'s defaults are used.</string>
     <string name="validation_trusttunnel_name_cert_verify_insecure">With skip-cert-verify on, the certificate is not checked at all. Turn off Allow insecure to check it against this name.</string>
     <string name="tls_handshake_timeout">Handshake timeout</string>
     <string name="validation_tls_ech_config_base64">The ECH config is not valid base64.</string>
