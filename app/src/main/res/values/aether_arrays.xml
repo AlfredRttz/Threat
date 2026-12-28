@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="aether_protocol_entries">
+        <item>WireGuard Turbo (WARP)</item>
+        <item>AlfredProto v2 (TLS 1.3 PFS — Own VPS)</item>
+        <item>MASQUE</item>
+    </string-array>
+    <string-array name="aether_protocol_values">
+        <item>wg</item>
+        <item>alfred</item>
+        <item>masque</item>
+    </string-array>
+
+    <string-array name="aether_psiphon_entries">
+        <item>Inside the tunnel (WG + Psiphon)</item>
+        <item>WARP-in-WARP (Fast, full UDP, no Psiphon)</item>
+        <item>Psiphon only</item>
+        <item>Off (WARP only)</item>
+    </string-array>
+    <string-array name="aether_psiphon_values">
+        <item>chain</item>
+        <item>wow</item>
+        <item>only</item>
+        <item>off</item>
+    </string-array>
+
+    <string-array name="aether_scan_mode_entries">
+        <item>Turbo</item>
+        <item>Balanced</item>
+        <item>Thorough</item>
+        <item>Verified</item>
+    </string-array>
+    <string-array name="aether_scan_mode_values">
+        <item>turbo</item>
+        <item>balanced</item>
+        <item>thorough</item>
+        <item>verified</item>
+    </string-array>
+
+    <string-array name="aether_obfs_entries">
+        <item>Auto (Rotating stealth + STUN + fallback)</item>
+        <item>STUN / WebRTC Decoy</item>
+        <item>Full Stealth (Decoys + jitter)</item>
+        <item>QUIC Decoy</item>
+        <item>Off (Pure WireGuard)</item>
+    </string-array>
+    <string-array name="aether_obfs_values">
+        <item>auto</item>
+        <item>stun</item>
+        <item>full</item>
+        <item>mimic-quic</item>
+        <item>off</item>
+    </string-array>
+
+    <string-array name="alfredcore_udp_mode_entries">
+        <item>WARP only (Fastest)</item>
+        <item>WARP-in-WARP (Double WARP)</item>
+    </string-array>
+    <string-array name="alfredcore_udp_mode_values">
+        <item>off</item>
+        <item>wow</item>
+    </string-array>
+</resources>
