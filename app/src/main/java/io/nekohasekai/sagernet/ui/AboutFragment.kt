@@ -65,7 +65,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
 
     companion object {
         private const val LICENSE_COLLAPSED_MAX_LINES = 8
-        private const val REPOSITORY_URL = "https://github.com/AlfredRttz/ReiNg"
+        private const val REPOSITORY_URL = "https://github.com/AlfredRttz/Threat"
     }
 
     class AboutContent : MaterialAboutFragment() {
@@ -117,7 +117,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                             MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_baseline_code_24)
                                 .text(R.string.github)
-                                .subText("AlfredRttz/ReiNg")
+                                .subText("AlfredRttz/Threat")
                                 .setOnClickAction {
                                     requireContext().launchCustomTab(REPOSITORY_URL)
                                 }

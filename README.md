@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src=".github/images/logo.png" width="128" alt="Threat logo">
+<img src=".github/images/threat-logo.png" width="128" alt="Threat logo">
 
 # Threat
 
 **High-stability multi-protocol Android VPN client — based on [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) (`GPL-3.0`)**
 
-[![Release](https://img.shields.io/github/v/release/AlfredRttz/ReiNg?style=flat-square&label=release&color=5A3825)](https://github.com/AlfredRttz/ReiNg/releases/latest)
-[![License](https://img.shields.io/github/license/AlfredRttz/ReiNg?style=flat-square&color=6E7781)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/AlfredRttz/Threat?style=flat-square&label=release&color=5A3825)](https://github.com/AlfredRttz/Threat/releases/latest)
+[![License](https://img.shields.io/github/license/AlfredRttz/Threat?style=flat-square&color=6E7781)](LICENSE)
 
 </div>
 
@@ -36,7 +36,7 @@
 
 ## Installation
 
-Download signed APKs (`Threat-2.1.2-arm64-v8a.apk`, `Threat-2.1.2-armeabi-v7a.apk`, `Threat-2.1.2-x86_64.apk`) from [GitHub Releases](https://github.com/AlfredRttz/ReiNg/releases/latest).  
+Download signed APKs (`Threat-2.1.2-arm64-v8a.apk`, `Threat-2.1.2-armeabi-v7a.apk`, `Threat-2.1.2-x86_64.apk`) from [GitHub Releases](https://github.com/AlfredRttz/Threat/releases/latest).  
 Because `Threat` uses package ID `io.reing.app`, it installs cleanly alongside other clients without signature conflicts (and upgrades in-place over previous ReiNg/Threat builds).
 
 Minimum Android version: **Android 7.0 (API 24)** (**Android 8.0 / API 26** for `libtor.so` Tor modes).
