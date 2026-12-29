@@ -1,12 +1,13 @@
-name: Build libmasque.so and fetch libtor.so
+name: Build libmasque.so and fetch libtor.so + 3-ABI libpsiphon-tunnel-core.so
 description: >-
   Builds Diniboy1123/usque v5.0.0 (MIT) patched with UPSTREAM_SOCKS chaining as
-  libmasque.so and fetches Tor Expert Bundle 16.0.4 (BSD-3-Clause) libTor.so as
-  libtor.so for arm64-v8a, armeabi-v7a, and x86_64. Cached across runs.
+  libmasque.so, fetches Tor Expert Bundle 16.0.4 (BSD-3-Clause) libTor.so as
+  libtor.so, and fetches 16KB-aligned Android PIE libpsiphon-tunnel-core.so from
+  AlfredRttz/AlfredCore release alfredcore-b36 for arm64-v8a, armeabi-v7a, and x86_64.
 runs:
   using: composite
   steps:
-    - name: MASQUE & Tor native cache
+    - name: MASQUE, Tor & Psiphon native cache
       id: cache
       uses: actions/cache@v6
       with:
@@ -17,7 +18,10 @@ runs:
           app/src/main/jniLibs/arm64-v8a/libtor.so
           app/src/main/jniLibs/armeabi-v7a/libtor.so
           app/src/main/jniLibs/x86_64/libtor.so
-        key: masque-tor-usque-v5.0.0-tor-16.0.4-${{ hashFiles('.github/actions/masque-tor/action.yml', 'buildScript/patch_usque_upstream.py') }}
+          app/src/main/jniLibs/arm64-v8a/libpsiphon-tunnel-core.so
+          app/src/main/jniLibs/armeabi-v7a/libpsiphon-tunnel-core.so
+          app/src/main/jniLibs/x86_64/libpsiphon-tunnel-core.so
+        key: masque-tor-psiphon-usque-v5.0.0-tor-16.0.4-alfredcore-b36-${{ hashFiles('.github/actions/masque-tor/action.yml', 'buildScript/patch_usque_upstream.py') }}
     - name: Setup Go for usque
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/setup-go@v7
@@ -90,12 +94,39 @@ runs:
         fetch_abi armeabi-v7a armv7
         fetch_abi x86_64 x86_64
         rm -rf "$TMPD"
-    - name: Verify libmasque.so and libtor.so
+    - name: Fetch 16KB-aligned Android PIE libpsiphon-tunnel-core.so (3 ABIs from AlfredCore alfredcore-b36)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        TMPD="$RUNNER_TEMP/psiphon-fetch"
+        rm -rf "$TMPD" && mkdir -p "$TMPD"
+        BASE="https://github.com/AlfredRttz/AlfredCore/releases/download/alfredcore-b36"
+        fetch_psi() {
+          local abi="$1" arch="$2"
+          local archive="alfredcore-android-${arch}.tar.gz"
+          local out="$GITHUB_WORKSPACE/app/src/main/jniLibs/$abi/libpsiphon-tunnel-core.so"
+          mkdir -p "$(dirname "$out")" "$TMPD/$abi"
+          curl -fsSL "$BASE/$archive" -o "$TMPD/$archive"
+          curl -fsSL "$BASE/${archive}.sha256" -o "$TMPD/${archive}.sha256"
+          expected=$(awk '{print $1}' "$TMPD/${archive}.sha256")
+          actual=$(sha256sum "$TMPD/$archive" | awk '{print $1}')
+          test -n "$expected" && test "$expected" = "$actual"
+          tar -xzf "$TMPD/$archive" -C "$TMPD/$abi" pt/psiphon-tunnel-core
+          mv "$TMPD/$abi/pt/psiphon-tunnel-core" "$out"
+          chmod 755 "$out"
+          ls -lh "$out"
+        }
+        fetch_psi arm64-v8a arm64
+        fetch_psi armeabi-v7a armv7
+        fetch_psi x86_64 x86_64
+        rm -rf "$TMPD"
+    - name: Verify libmasque.so, libtor.so, and libpsiphon-tunnel-core.so
       shell: bash
       run: |
         set -euo pipefail
         for abi in arm64-v8a armeabi-v7a x86_64; do
-          for lib in libmasque.so libtor.so; do
+          for lib in libmasque.so libtor.so libpsiphon-tunnel-core.so; do
             f="app/src/main/jniLibs/$abi/$lib"
             test -s "$f" || { echo "::error::Missing $f"; exit 1; }
             file "$f"

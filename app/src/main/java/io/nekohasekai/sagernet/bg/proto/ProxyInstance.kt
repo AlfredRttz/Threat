@@ -41,6 +41,9 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     @Volatile
     private var selectorTraffic: Map<String, List<ProxyEntity>>? = null
 
+    @Volatile
+    private var aetherStarted: Boolean = false
+
     private fun shouldUseAlfredCoreUdpSidecar(): Boolean {
         if (!DataStore.alfredcoreUdpFallback) return false
         val ob = profile.outbound
@@ -156,9 +159,11 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     override suspend fun init() {
         (profile.outbound as? Aether)?.let { aether ->
+            aetherStarted = true
             AetherService.startForProfile(app, aether)
         }
         if (shouldUseAlfredCoreUdpSidecar()) {
+            aetherStarted = true
             AetherService.startUdpSidecar(app, SIDECAR_UDP_PORT, DataStore.alfredcoreUdpMode)
         }
         AutoSelectorRuntime.beforeStart(this)
@@ -181,7 +186,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
     override fun close() {
         var closeError: Throwable? = null
         try {
-            if (profile.outbound is Aether || shouldUseAlfredCoreUdpSidecar()) {
+            if (aetherStarted || profile.outbound is Aether || shouldUseAlfredCoreUdpSidecar()) {
+                aetherStarted = false
                 AetherService.stopNow()
             }
         } catch (error: Throwable) {

@@ -23,7 +23,7 @@
 
     <string-array name="aether_psiphon_entries">
         <item>Inside the tunnel (WG + Psiphon)</item>
-        <item>WARP-in-WARP (Fast, full UDP, no Psiphon)</item>
+        <item>WARP-in-WARP (Fast, NAT64 non-Iran, full UDP)</item>
         <item>Psiphon only</item>
         <item>Off (WARP only)</item>
     </string-array>

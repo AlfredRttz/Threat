@@ -231,33 +231,46 @@ class VpnService : BaseVpnService(),
         // Without the mixed inbound the app's own proxied requests (subscriptions, downloads) count on the tun
         // carrying them, so the per-app lists never leave this app outside (HTTPRequestHelper RequestUsesMixedInbound).
         val keepSelf = DataStore.mixedInboundDisabled
+        val usesChildCore = data.proxy?.profile?.outbound is io.nekohasekai.sagernet.outbound.types.Aether ||
+            DataStore.alfredcoreUdpFallback
         val includePackage = options.getIncludePackage()
+        var allowedListActive = false
         if (includePackage.hasNext()) {
-            val added = includePackage.toList().count {
+            val added = includePackage.toList().count { pkg ->
+                // Never capture our own app when child-process cores (libalfredcore.so / libpsiphon / libmasque / libtor)
+                // are running, otherwise their outbound sockets loop back into our own TUN.
+                if (usesChildCore && pkg == packageName) return@count false
                 try {
-                    builder.addAllowedApplication(it)
+                    builder.addAllowedApplication(pkg)
                     true
                 } catch (_: PackageManager.NameNotFoundException) {
                     false
                 }
             }
-            // None of the chosen apps is installed: an empty allow list would capture every app instead of none.
-            if (added == 0 || keepSelf) builder.addAllowedApplication(packageName)
+            if (added > 0) {
+                allowedListActive = true
+                if (keepSelf && !usesChildCore) {
+                    runCatching { builder.addAllowedApplication(packageName) }
+                }
+            } else if (!usesChildCore) {
+                // None of the chosen apps is installed: an empty allow list would capture every app instead of none.
+                builder.addAllowedApplication(packageName)
+                allowedListActive = true
+            }
         }
         val excludePackage = options.getExcludePackage()
         if (excludePackage.hasNext()) {
             excludePackage.toList().forEach {
-                if (keepSelf && it == packageName) return@forEach
+                if (keepSelf && !usesChildCore && it == packageName) return@forEach
                 try {
                     builder.addDisallowedApplication(it)
                 } catch (_: PackageManager.NameNotFoundException) {
                 }
             }
         }
-        // Prevent child-process cores (libalfredcore.so / libpsiphon-tunnel-core.so) from looping back into our own TUN.
-        if (!includePackage.hasNext() && (data.proxy?.profile?.outbound is io.nekohasekai.sagernet.outbound.types.Aether ||
-                DataStore.alfredcoreUdpFallback)
-        ) {
+        // Prevent child-process cores (libalfredcore.so / libpsiphon-tunnel-core.so / libmasque.so / libtor.so)
+        // from looping back into our own TUN (only when not using addAllowedApplication, which Android forbids mixing).
+        if (!allowedListActive && usesChildCore) {
             try {
                 builder.addDisallowedApplication(packageName)
             } catch (_: PackageManager.NameNotFoundException) {
