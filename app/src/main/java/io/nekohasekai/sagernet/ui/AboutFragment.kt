@@ -66,6 +66,7 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
     companion object {
         private const val LICENSE_COLLAPSED_MAX_LINES = 8
         private const val REPOSITORY_URL = "https://github.com/AlfredRttz/Threat"
+        private const val GITHUB_PROFILE_URL = "https://github.com/AlfredRttz"
     }
 
     class AboutContent : MaterialAboutFragment() {
@@ -112,21 +113,30 @@ class AboutFragment : ToolbarFragment(R.layout.layout_about) {
                 .addCard(
                     MaterialAboutCard.Builder()
                         .outline(true)
-                        .title(R.string.project)
+                        .title(R.string.creator_section)
                         .addItem(
                             MaterialAboutActionItem.Builder()
-                                .icon(R.drawable.ic_baseline_code_24)
-                                .text(R.string.github)
-                                .subText("AlfredRttz/Threat")
+                                .icon(R.drawable.ic_baseline_person_24)
+                                .text(R.string.made_by_alfred)
+                                .subText(R.string.github_developer)
                                 .setOnClickAction {
                                     requireContext().launchCustomTab(REPOSITORY_URL)
                                 }
                                 .build())
                         .addItem(
                             MaterialAboutActionItem.Builder()
+                                .icon(R.drawable.ic_baseline_code_24)
+                                .text(R.string.github_account)
+                                .subText(R.string.github_developer)
+                                .setOnClickAction {
+                                    requireContext().launchCustomTab(GITHUB_PROFILE_URL)
+                                }
+                                .build())
+                        .addItem(
+                            MaterialAboutActionItem.Builder()
                                 .icon(R.drawable.ic_baseline_layers_24)
                                 .text("Alfred · MASQUE · Tor")
-                                .subText("AlfredCore v1.0.0 (MIT) · usque v5.0.0 (MIT) · Tor 16.0.4 (BSD-3-Clause)")
+                                .subText("AlfredCore v0.1.0 (GPL-3.0) · Zero-Sni (GPL-3.0) · usque v5.0.0 (MIT) · Tor 16.0.4 (BSD-3-Clause)")
                                 .build())
                         .build())
                 .build()

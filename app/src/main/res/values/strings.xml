@@ -3738,4 +3738,8 @@
     <string name="xray_dial_mode_custom_hint">e.g. alfredsni.auto.www.cloudflare.com, split.4, oob.0, ttl.10, Decoy222.auto.chatgpt.com</string>
     <string name="xray_tcp_user_timeout" translatable="false">tcpUserTimeout</string>
     <string name="xray_tcp_user_timeout_hint">TCP user timeout in milliseconds (e.g. 4000). Leave empty for default.</string>
+    <string name="creator_section">Creator</string>
+    <string name="made_by_alfred">Made by Alfred</string>
+    <string name="github_developer" translatable="false">GitHub developer</string>
+    <string name="github_account">GitHub Account</string>
 </resources>

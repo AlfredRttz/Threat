@@ -73,6 +73,19 @@
         app:summary="@string/settings_backup_sum"
         app:title="@string/settings_backup" />
 
+    <PreferenceCategory app:title="@string/creator_section">
+        <Preference
+            app:icon="@drawable/ic_baseline_person_24"
+            app:key="creatorProject"
+            app:summary="@string/github_developer"
+            app:title="@string/made_by_alfred" />
+        <Preference
+            app:icon="@drawable/ic_baseline_code_24"
+            app:key="creatorGithub"
+            app:summary="@string/github_developer"
+            app:title="@string/github_account" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/cag_misc">
         <Preference
             app:icon="@drawable/baseline_undo_24"

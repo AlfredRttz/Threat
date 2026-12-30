@@ -3567,4 +3567,7 @@
     <string name="xray_dial_mode_custom">مقدار دلخواه dialMode</string>
     <string name="xray_dial_mode_custom_hint">مثلاً alfredsni.auto.www.cloudflare.com یا split.4 یا oob.0 یا ttl.10 یا Decoy222.auto.chatgpt.com</string>
     <string name="xray_tcp_user_timeout_hint">تایم‌اوت TCP بر حسب میلی‌ثانیه (مثلاً 4000). برای پیش‌فرض خالی بگذارید.</string>
+    <string name="creator_section">سازنده</string>
+    <string name="made_by_alfred">ساخته‌شده توسط Alfred</string>
+    <string name="github_account">اکانت گیت‌هاب</string>
 </resources>
