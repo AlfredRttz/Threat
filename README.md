@@ -2,11 +2,11 @@
 
 <img src=".github/images/threat-logo.png" width="128" alt="Threat logo">
 
-# Threat
+# Threat v0.1.0
 
 **High-stability multi-protocol Android VPN client — based on [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) (`GPL-3.0`)**
 
-[![Release](https://img.shields.io/github/v/release/AlfredRttz/Threat?style=flat-square&label=release&color=5A3825)](https://github.com/AlfredRttz/Threat/releases/latest)
+[![Release](https://img.shields.io/github/v/release/AlfredRttz/Threat?style=flat-square&label=v0.1.0&color=5A3825)](https://github.com/AlfredRttz/Threat/releases/tag/v0.1.0)
 [![License](https://img.shields.io/github/license/AlfredRttz/Threat?style=flat-square&color=6E7781)](LICENSE)
 
 </div>
@@ -28,7 +28,7 @@
   - `WARP → Tor` — Tor tunneled inside obfuscated WARP WireGuard/STUN (hides Tor traffic from carrier DPI).
   - `Tor → MASQUE (H2)` — MASQUE HTTP/2 over Tor TCP for a real Cloudflare WARP exit IP + UDP inside the tunnel (supports custom or scanned MASQUE endpoint).
 - **Minimal Threat identity**: matte-black & dark-brown shield-`"T"` launcher icon across all mipmap densities, matching monochrome notification & Quick Settings icon (`ic_throne_tile.xml`), and cleaned About screen.
-- **AlfredSni Go `dialMode` engine** integrated directly inside Xray (replacing legacy Decoy222), with global & structured per-profile VLESS controls.
+- **Zero-Sni (formerly AlfredSni) Go `dialMode` engine** integrated directly inside Xray (replacing legacy Decoy222), with global & structured per-profile VLESS controls.
 - **Serverless direct bypass presets** combining Xray `dialMode`, fallback, fragmentation, and `oob+split`.
 - **Keepalive & Doze stability fixes**: removed `box.pause()` in Doze, `wakeResetConnections` default `false`, `START_STICKY` with `rememberEnable` guard, `GOMEMLIMIT=128MiB`, and `VpnService` loopback guard (`addDisallowedApplication`).
 - **Slimmed core**: stripped unused heavy protocols (`OpenConnect`, `IKEv2`, `NaiveProxy/cronet`).
@@ -36,7 +36,7 @@
 
 ## Installation
 
-Download signed APKs (`Threat-2.1.2-arm64-v8a.apk`, `Threat-2.1.2-armeabi-v7a.apk`, `Threat-2.1.2-x86_64.apk`) from [GitHub Releases](https://github.com/AlfredRttz/Threat/releases/latest).  
+Download signed APKs (`Threat-2.1.2-arm64-v8a.apk`, `Threat-2.1.2-armeabi-v7a.apk`, `Threat-2.1.2-x86_64.apk`) from [GitHub Releases (`v0.1.0`)](https://github.com/AlfredRttz/Threat/releases/tag/v0.1.0).  
 Because `Threat` uses package ID `io.reing.app`, it installs cleanly alongside other clients without signature conflicts (and upgrades in-place over previous ReiNg/Threat builds).
 
 Minimum Android version: **Android 7.0 (API 24)** (**Android 8.0 / API 26** for `libtor.so` Tor modes).
@@ -47,7 +47,7 @@ Licensed under **GNU General Public License v3.0** ([LICENSE](LICENSE)).
 
 Threat is based on [throneproj/ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) (`GPL-3.0`) and includes work from:
 
-- [AlfredRttz/AlfredCore](https://github.com/AlfredRttz/AlfredCore) & [AlfredRttz/AlfredSni](https://github.com/AlfredRttz/AlfredSni)
+- [AlfredRttz/AlfredCore](https://github.com/AlfredRttz/AlfredCore) & [AlfredRttz/Zero-Sni](https://github.com/AlfredRttz/Zero-Sni)
 - [Diniboy1123/usque](https://github.com/Diniboy1123/usque) (`MIT`) — Cloudflare consumer MASQUE
 - [The Tor Project](https://www.torproject.org/) (`BSD-3-Clause`) — Tor Expert Bundle `16.0.4`
 - [SagerNet/sing-box](https://github.com/SagerNet/sing-box) & [XTLS/Xray-core](https://github.com/xtls/xray-core)
