@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "README.md"
+      - "README.fa.md"
 
 permissions:
   contents: write
@@ -50,20 +53,17 @@ jobs:
           build-number: "${{ github.run_number }}"
           sign: "true"
 
-      - name: Collect APKs
+      - name: Collect release assets & update manifest
         run: |
-          mkdir -p dist
-          for f in app/build/outputs/apk/oss/release/*.apk; do
-            base=$(basename "$f" | sed 's/^Throne-/Threat-/')
-            cp "$f" "dist/$base"
-          done
+          rm -rf dist
+          python3 buildScript/release_assets.py app/build/outputs/apk/oss/release dist stable
           ls -lh dist/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Threat-b${{ github.run_number }}
-          path: dist/*.apk
+          path: dist/*
           retention-days: 30
 
       - name: Publish direct APK to GitHub Releases
@@ -78,6 +78,6 @@ jobs:
             TAG="v${VER}"
             TITLE="Threat v${VER}"
           fi
-          gh release create "$TAG" dist/*.apk \
+          gh release create "$TAG" dist/* \
             --title "$TITLE" \
             --notes "Threat v${VER} signed release APK (based on ThroneForAndroid GPL-3.0, AlfredCore v0.1.0 with high-speed boringtun 0.7 + smoltcp 0.12, UDP-probed IPv6 NAT64 WARP-in-WARP, 3-ABI 16KB-aligned official Psiphon with 26+ auto-discovered regions & region-switch replay reset, VpnService Per-App Include crash fix, UDP sidecar cleanup fix, isolated MASQUE configs, usque v5.0.0 MIT MASQUE H3/H2/MASQUE×2, Tor 16.0.4 BSD-3-Clause, Zero-Sni Go dialMode engine, and Serverless presets)."
