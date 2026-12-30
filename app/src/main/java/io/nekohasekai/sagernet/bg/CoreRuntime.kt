@@ -54,6 +54,11 @@ object CoreRuntime {
     fun setup(app: Application) {
         // Keep a healthy Go heap soft cap so long-running Xray/OpenVPN/DNS sessions do not GC-thrash or stall.
         runCatching { Os.setenv("GOMEMLIMIT", "128MiB", false) }
+        // Android Zygote leaves TMPDIR unset, making Go's os.TempDir() return /data/local/tmp (inaccessible to apps).
+        runCatching {
+            app.cacheDir.mkdirs()
+            Os.setenv("TMPDIR", app.cacheDir.absolutePath, false)
+        }
         Seq.setContext(app)
         CoreLog.newSession()
         logLevel = CoreLog.logLevel?.let(::levelOf) ?: Mobile.LogLevelWarn

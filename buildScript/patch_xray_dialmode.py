@@ -2,8 +2,9 @@
 """Patch throneproj/xray-core inside ThroneCore build with our original AlfredSni
 Go engine + dialMode (alfredsni / split / oob / ttl / Decoy222-compat).
 
-Zero external cloning of parsa222/Xray-core — all decoy, page-swap, TCP_INFO pacing,
-prefix-cache, SNI-split fallback, and protobuf-carrier code is generated inline.
+Zero external cloning of parsa222/Xray-core — all decoy, memfd/vmsplice page-swap,
+active hop probing, TCP_INFO pacing, prefix-cache, IP_OPTIONS/TCP_MD5SIG fallback,
+SNI-split fallback, and protobuf-carrier code is generated inline.
 """
 import os
 import re
@@ -22,15 +23,25 @@ import (
 
 const (
 	prefixCacheCap = 64
+	hopCacheTTL    = 15 * time.Minute
+	dropCooldown   = 5 * time.Minute
 	splitBackoff   = 5 * time.Minute
+
+	dropKindTTL   = 0
+	dropKindIPOpt = 1
+	dropKindMD5   = 2
+	dropKindCount = 3
 )
 
 type prefixEntry struct {
-	prefix      netip.Prefix
-	ttl         int
-	fails       int
-	preferSplit bool
-	updatedAt   time.Time
+	prefix        netip.Prefix
+	hop           int
+	hopAt         time.Time
+	ttl           int
+	fails         [dropKindCount]int
+	cooldownUntil [dropKindCount]time.Time
+	splitUntil    time.Time
+	updatedAt     time.Time
 }
 
 type PrefixCache struct {
@@ -46,14 +57,15 @@ func extractPrefix(addr net.Addr) (netip.Prefix, bool) {
 	if addr == nil {
 		return netip.Prefix{}, false
 	}
-	var ip netip.Addr
-	switch a := addr.(type) {
+	var ip net.Addr = addr
+	var parsed netip.Addr
+	switch a := ip.(type) {
 	case *net.TCPAddr:
 		if a == nil {
 			return netip.Prefix{}, false
 		}
 		var ok bool
-		ip, ok = netip.AddrFromSlice(a.IP)
+		parsed, ok = netip.AddrFromSlice(a.IP)
 		if !ok {
 			return netip.Prefix{}, false
 		}
@@ -62,30 +74,39 @@ func extractPrefix(addr net.Addr) (netip.Prefix, bool) {
 		if err != nil {
 			return netip.Prefix{}, false
 		}
-		parsed, err := netip.ParseAddr(host)
-		if err != nil {
+		var perr error
+		parsed, perr = netip.ParseAddr(host)
+		if perr != nil {
 			return netip.Prefix{}, false
 		}
-		ip = parsed
 	}
-	ip = ip.Unmap()
-	if ip.Is4() {
-		p, err := ip.Prefix(24)
+	parsed = parsed.Unmap()
+	if parsed.Is4() {
+		p, err := parsed.Prefix(24)
 		return p, err == nil
 	}
-	if ip.Is6() {
-		p, err := ip.Prefix(48)
+	if parsed.Is6() {
+		p, err := parsed.Prefix(48)
 		return p, err == nil
 	}
 	return netip.Prefix{}, false
 }
 
-func (c *PrefixCache) findOrAllocLocked(pfx netip.Prefix, defaultTTL int, now time.Time) *prefixEntry {
-	oldest := 0
+func (c *PrefixCache) findLocked(pfx netip.Prefix) *prefixEntry {
 	for i := range c.entries {
 		if c.entries[i].prefix == pfx {
 			return &c.entries[i]
 		}
+	}
+	return nil
+}
+
+func (c *PrefixCache) findOrAllocLocked(pfx netip.Prefix, defaultTTL int, now time.Time) *prefixEntry {
+	if e := c.findLocked(pfx); e != nil {
+		return e
+	}
+	oldest := 0
+	for i := range c.entries {
 		if c.entries[i].updatedAt.Before(c.entries[oldest].updatedAt) {
 			oldest = i
 		}
@@ -93,39 +114,107 @@ func (c *PrefixCache) findOrAllocLocked(pfx netip.Prefix, defaultTTL int, now ti
 	if len(c.entries) < prefixCacheCap {
 		c.entries = append(c.entries, prefixEntry{
 			prefix:    pfx,
-			ttl:       defaultTTL,
+			ttl:       clampTTL(defaultTTL),
 			updatedAt: now,
 		})
 		return &c.entries[len(c.entries)-1]
 	}
 	c.entries[oldest] = prefixEntry{
 		prefix:    pfx,
-		ttl:       defaultTTL,
+		ttl:       clampTTL(defaultTTL),
 		updatedAt: now,
 	}
 	return &c.entries[oldest]
+}
+
+// CachedHop returns the cached hop count for addr's prefix if still fresh.
+func (c *PrefixCache) CachedHop(addr net.Addr) (int, bool) {
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return 0, false
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findLocked(pfx)
+	if e == nil || e.hopAt.IsZero() || now.Sub(e.hopAt) >= hopCacheTTL {
+		return 0, false
+	}
+	return e.hop, true
+}
+
+// StoreHop records the measured hop count and derives a safe initial decoy TTL.
+func (c *PrefixCache) StoreHop(addr net.Addr, hop int) {
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findOrAllocLocked(pfx, DefaultTTL, now)
+	firstHop := e.hopAt.IsZero()
+	e.hop = hop
+	e.hopAt = now
+	if hop >= 2 {
+		safe := hop - 2
+		if safe < 2 {
+			safe = 1
+		}
+		if safe > 32 {
+			safe = 32
+		}
+		if firstHop || e.ttl <= 0 || e.ttl >= hop || e.ttl > safe+1 {
+			e.ttl = safe
+		}
+	}
+	e.updatedAt = now
 }
 
 // TTL returns the learned low TTL for addr's prefix (/24 IPv4, /48 IPv6), or defaultTTL.
 func (c *PrefixCache) TTL(addr net.Addr, defaultTTL int) int {
 	pfx, ok := extractPrefix(addr)
 	if !ok {
-		return defaultTTL
+		return clampTTL(defaultTTL)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.entries {
-		if c.entries[i].prefix == pfx {
-			if c.entries[i].ttl >= 2 && c.entries[i].ttl <= 32 {
-				return c.entries[i].ttl
-			}
-			break
-		}
+	e := c.findLocked(pfx)
+	if e != nil && e.ttl >= 1 && e.ttl <= 32 {
+		return e.ttl
 	}
-	return defaultTTL
+	return clampTTL(defaultTTL)
 }
 
-// PrefersSplit reports whether addr's prefix is currently in SNI-split backoff.
+// DropUsable reports whether dropKind is outside cooldown for addr's prefix.
+func (c *PrefixCache) DropUsable(addr net.Addr, kind int) bool {
+	if kind < 0 || kind >= dropKindCount {
+		return false
+	}
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return true
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findLocked(pfx)
+	if e == nil {
+		return true
+	}
+	if e.cooldownUntil[kind].IsZero() {
+		return true
+	}
+	if now.Before(e.cooldownUntil[kind]) {
+		return false
+	}
+	// Cooldown elapsed: allow re-probing this drop mechanism.
+	e.cooldownUntil[kind] = time.Time{}
+	e.fails[kind] = 0
+	return true
+}
+
+// PrefersSplit reports whether all decoy drop methods are currently cooling down.
 func (c *PrefixCache) PrefersSplit(addr net.Addr) bool {
 	pfx, ok := extractPrefix(addr)
 	if !ok {
@@ -134,24 +223,20 @@ func (c *PrefixCache) PrefersSplit(addr net.Addr) bool {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.entries {
-		if c.entries[i].prefix == pfx {
-			if c.entries[i].preferSplit {
-				if now.Sub(c.entries[i].updatedAt) < splitBackoff {
-					return true
-				}
-				// Re-probe decoy swap after the backoff window expires.
-				c.entries[i].preferSplit = false
-				c.entries[i].fails = 0
-			}
-			break
-		}
+	e := c.findLocked(pfx)
+	if e == nil || e.splitUntil.IsZero() {
+		return false
 	}
+	if now.Before(e.splitUntil) {
+		return true
+	}
+	// Backoff expired: re-probe decoy drop methods.
+	e.splitUntil = time.Time{}
 	return false
 }
 
 // RecordSuccess records a healthy handshake attempt for addr's prefix.
-func (c *PrefixCache) RecordSuccess(addr net.Addr, usedMirage bool, ttlUsed int) {
+func (c *PrefixCache) RecordSuccess(addr net.Addr, usedDrop bool, kind int, ttlUsed int) {
 	pfx, ok := extractPrefix(addr)
 	if !ok {
 		return
@@ -160,16 +245,19 @@ func (c *PrefixCache) RecordSuccess(addr net.Addr, usedMirage bool, ttlUsed int)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.findOrAllocLocked(pfx, clampTTL(ttlUsed), now)
-	if usedMirage {
-		e.ttl = clampTTL(ttlUsed)
-		e.fails = 0
-		e.preferSplit = false
+	if usedDrop && kind >= 0 && kind < dropKindCount {
+		if kind == dropKindTTL && ttlUsed >= 1 && ttlUsed <= 32 {
+			e.ttl = ttlUsed
+		}
+		e.fails[kind] = 0
+		e.cooldownUntil[kind] = time.Time{}
+		e.splitUntil = time.Time{}
 	}
 	e.updatedAt = now
 }
 
-// RecordFail lowers the learned TTL on early ACK and enters split backoff after 2 fails.
-func (c *PrefixCache) RecordFail(addr net.Addr, ttlTooHigh bool, ttlUsed int) {
+// RecordReached records that a decoy actually reached the remote server (TTL too high or drop ignored).
+func (c *PrefixCache) RecordReached(addr net.Addr, kind int, ttlUsed int) {
 	pfx, ok := extractPrefix(addr)
 	if !ok {
 		return
@@ -178,19 +266,81 @@ func (c *PrefixCache) RecordFail(addr net.Addr, ttlTooHigh bool, ttlUsed int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.findOrAllocLocked(pfx, clampTTL(ttlUsed), now)
-	if ttlTooHigh && ttlUsed > 2 {
-		e.ttl = ttlUsed - 1
-	}
-	e.fails++
-	if e.fails >= 2 {
-		e.preferSplit = true
+	if kind == dropKindTTL {
+		if ttlUsed > 2 {
+			next := ttlUsed - 1
+			if ttlUsed >= 6 {
+				next = ttlUsed - 2
+			}
+			if next < 2 {
+				next = 2
+			}
+			e.ttl = next
+			e.fails[dropKindTTL] = 0
+		} else {
+			e.cooldownUntil[dropKindTTL] = now.Add(dropCooldown)
+		}
+	} else if kind >= 0 && kind < dropKindCount {
+		e.cooldownUntil[kind] = now.Add(dropCooldown)
 	}
 	e.updatedAt = now
+}
+
+// RecordDropFail records a failed decoy drop attempt for addr's prefix.
+func (c *PrefixCache) RecordDropFail(addr net.Addr, kind int, ttlUsed int) {
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findOrAllocLocked(pfx, clampTTL(ttlUsed), now)
+	if kind >= 0 && kind < dropKindCount {
+		e.fails[kind]++
+		if e.fails[kind] >= 2 {
+			e.cooldownUntil[kind] = now.Add(dropCooldown)
+		}
+	}
+	e.updatedAt = now
+}
+
+// RecordSplitBackoff temporarily switches addr's prefix to SNI-split after all drop methods failed.
+func (c *PrefixCache) RecordSplitBackoff(addr net.Addr) {
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findOrAllocLocked(pfx, DefaultTTL, now)
+	e.splitUntil = now.Add(splitBackoff)
+	e.updatedAt = now
+}
+
+// ClearCooldowns resets drop cooldowns so auto mode can re-probe cleanly.
+func (c *PrefixCache) ClearCooldowns(addr net.Addr) {
+	pfx, ok := extractPrefix(addr)
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.findLocked(pfx)
+	if e == nil {
+		return
+	}
+	for i := range e.fails {
+		e.fails[i] = 0
+		e.cooldownUntil[i] = time.Time{}
+	}
+	e.splitUntil = time.Time{}
 }
 
 func clampTTL(v int) int {
 	if v < 1 {
-		return 6
+		return DefaultTTL
 	}
 	if v > 32 {
 		return 32
@@ -202,6 +352,7 @@ func clampTTL(v int) int {
 TLS_CRAFT_GO = r'''package alfredsni
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 )
@@ -350,6 +501,154 @@ func ParseClientHello(buf []byte) ClientHelloInfo {
 	return info
 }
 
+// ExtractSessionID returns a copy of the legacy_session_id from a TLS ClientHello or ServerHello record.
+func ExtractSessionID(buf []byte) ([]byte, bool) {
+	if len(buf) < 44 || buf[0] != 0x16 || buf[1] != 0x03 {
+		return nil, false
+	}
+	if buf[5] != 0x01 && buf[5] != 0x02 {
+		return nil, false
+	}
+	recLen := int(binary.BigEndian.Uint16(buf[3:5]))
+	end := 5 + recLen
+	if end > len(buf) {
+		end = len(buf)
+	}
+	off := 9 + 2 + 32
+	if off+1 > end {
+		return nil, false
+	}
+	sidLen := int(buf[off])
+	off++
+	if sidLen == 0 || off+sidLen > end {
+		return nil, false
+	}
+	out := make([]byte, sidLen)
+	copy(out, buf[off:off+sidLen])
+	return out, true
+}
+
+// SecondClientHelloOffset locates a second ClientHello sent after a TLS 1.3 HelloRetryRequest,
+// skipping an optional leading 6-byte ChangeCipherSpec record. Returns -1 if not present.
+func SecondClientHelloOffset(buf []byte) int {
+	off := 0
+	if len(buf) >= 6 && buf[0] == 0x14 && buf[1] == 0x03 && buf[2] == 0x03 && buf[3] == 0x00 && buf[4] == 0x01 {
+		off = 6
+	}
+	if len(buf)-off >= 44 && buf[off] == 0x16 && buf[off+1] == 0x03 && buf[off+5] == 0x01 {
+		return off
+	}
+	return -1
+}
+
+// IsChangeCipherSpec reports whether buf is solely a TLS ChangeCipherSpec record.
+func IsChangeCipherSpec(buf []byte) bool {
+	return len(buf) == 6 && buf[0] == 0x14 && buf[1] == 0x03 && buf[3] == 0x00 && buf[4] == 0x01
+}
+
+// PadClientHello extends a single-record TLS ClientHello to exact length targetLen using
+// RFC 7685 padding (expanding an existing 0x0015 extension when present, or appending one).
+// Returns nil if exact padding is impossible (e.g. gap 1..3 without existing padding, or PSK last).
+func PadClientHello(raw []byte, targetLen int) []byte {
+	if len(raw) == targetLen {
+		out := make([]byte, len(raw))
+		copy(out, raw)
+		return out
+	}
+	if len(raw) > targetLen || targetLen > 16384 || len(raw) < 46 {
+		return nil
+	}
+	if raw[0] != 0x16 || raw[1] != 0x03 || raw[5] != 0x01 {
+		return nil
+	}
+	recLen := int(binary.BigEndian.Uint16(raw[3:5]))
+	if 5+recLen != len(raw) {
+		return nil
+	}
+	hsLen := int(raw[6])<<16 | int(raw[7])<<8 | int(raw[8])
+	if 9+hsLen != len(raw) {
+		return nil
+	}
+	off := 9 + 2 + 32
+	if off+1 > len(raw) {
+		return nil
+	}
+	sidLen := int(raw[off])
+	off += 1 + sidLen
+	if off+2 > len(raw) {
+		return nil
+	}
+	csLen := int(binary.BigEndian.Uint16(raw[off : off+2]))
+	off += 2 + csLen
+	if off+1 > len(raw) {
+		return nil
+	}
+	compLen := int(raw[off])
+	off += 1 + compLen
+	if off+2 > len(raw) {
+		return nil
+	}
+	extTotalOff := off
+	extTotal := int(binary.BigEndian.Uint16(raw[extTotalOff : extTotalOff+2]))
+	off += 2
+	extEnd := off + extTotal
+	if extEnd != len(raw) {
+		return nil
+	}
+
+	delta := targetLen - len(raw)
+	padExtOff := -1
+	padExtLen := 0
+	for p := off; p+4 <= extEnd; {
+		etype := binary.BigEndian.Uint16(raw[p : p+2])
+		elen := int(binary.BigEndian.Uint16(raw[p+2 : p+4]))
+		if p+4+elen > extEnd {
+			return nil
+		}
+		if etype == 0x0029 {
+			// pre_shared_key must remain the final extension in TLS 1.3.
+			return nil
+		}
+		if etype == 0x0015 {
+			padExtOff = p
+			padExtLen = elen
+		}
+		p += 4 + elen
+	}
+
+	var out []byte
+	if padExtOff >= 0 {
+		insertAt := padExtOff + 4 + padExtLen
+		out = make([]byte, 0, targetLen)
+		out = append(out, raw[:insertAt]...)
+		out = append(out, make([]byte, delta)...)
+		out = append(out, raw[insertAt:]...)
+		binary.BigEndian.PutUint16(out[padExtOff+2:padExtOff+4], uint16(padExtLen+delta))
+	} else {
+		if delta < 4 {
+			return nil
+		}
+		padData := delta - 4
+		out = make([]byte, 0, targetLen)
+		out = append(out, raw...)
+		out = append(out, 0x00, 0x15, byte(padData>>8), byte(padData))
+		out = append(out, make([]byte, padData)...)
+	}
+
+	newRecLen := recLen + delta
+	newHsLen := hsLen + delta
+	newExtTotal := extTotal + delta
+	binary.BigEndian.PutUint16(out[3:5], uint16(newRecLen))
+	out[6] = byte(newHsLen >> 16)
+	out[7] = byte(newHsLen >> 8)
+	out[8] = byte(newHsLen)
+	binary.BigEndian.PutUint16(out[extTotalOff:extTotalOff+2], uint16(newExtTotal))
+	if len(out) != targetLen {
+		return nil
+	}
+	return out
+}
+
 func appendU16(dst []byte, v uint16) []byte {
 	return append(dst, byte(v>>8), byte(v))
 }
@@ -362,7 +661,7 @@ func buildDecoyInner(sni string, targetLen int, fullBrowser bool) []byte {
 	greaseExt := pickGrease()
 	greaseGrp := pickGrease()
 
-	exts := make([]byte, 0, 256)
+	exts := make([]byte, 0, 320)
 	if fullBrowser {
 		exts = appendU16(exts, greaseExt)
 		exts = appendU16(exts, 0)
@@ -394,6 +693,19 @@ func buildDecoyInner(sni string, targetLen int, fullBrowser bool) []byte {
 		exts = appendU16(exts, 0x001d)
 		exts = appendU16(exts, 0x0017)
 		exts = appendU16(exts, 0x0018)
+
+		// key_share (GREASE 1-byte + X25519 32-byte random public share)
+		var ksRand [33]byte
+		_, _ = rand.Read(ksRand[:])
+		exts = appendU16(exts, 0x0033)
+		exts = appendU16(exts, 2+5+36)
+		exts = appendU16(exts, 5+36)
+		exts = appendU16(exts, greaseGrp)
+		exts = appendU16(exts, 1)
+		exts = append(exts, ksRand[0])
+		exts = appendU16(exts, 0x001d)
+		exts = appendU16(exts, 32)
+		exts = append(exts, ksRand[1:33]...)
 
 		// ec_point_formats (uncompressed)
 		exts = appendU16(exts, 0x000b)
@@ -479,11 +791,18 @@ func buildDecoyInner(sni string, targetLen int, fullBrowser bool) []byte {
 	return out
 }
 
-// BuildDecoyHello builds a Chrome/GREASE TLS 1.3 ClientHello decoy of exact length targetLen.
-// Falls back to a compact ClientHello when targetLen is too small for the full browser shape.
-func BuildDecoyHello(fakeSNI string, targetLen int) []byte {
-	if out := buildDecoyInner(fakeSNI, targetLen, true); len(out) == targetLen {
-		return out
+// BuildDecoyHello builds a Chrome/GREASE TLS 1.3 ClientHello decoy (with X25519 key_share)
+// of exact length targetLen. Falls back to a compact ClientHello when targetLen is small.
+func BuildDecoyHello(fakeSNI string, targetLen int, realSID []byte) []byte {
+	for i := 0; i < 3; i++ {
+		out := buildDecoyInner(fakeSNI, targetLen, true)
+		if len(out) == targetLen {
+			if sid, ok := ExtractSessionID(out); !ok || !bytes.Equal(sid, realSID) {
+				return out
+			}
+			continue
+		}
+		break
 	}
 	return buildDecoyInner(fakeSNI, targetLen, false)
 }
@@ -492,8 +811,11 @@ func BuildDecoyHello(fakeSNI string, targetLen int) []byte {
 CONN_GO = r'''package alfredsni
 
 import (
+	"bytes"
+	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -508,36 +830,50 @@ const (
 	DefaultSplitDelay = 4 * time.Millisecond
 )
 
+// Controller lets callers attach platform socket hooks (e.g. Android VpnService.protect)
+// to hop-probe sockets created by AlfredSni.
+type Controller = func(network, address string, c syscall.RawConn) error
+
 // Config configures AlfredSni evasion for a single TCP connection.
 type Config struct {
-	Mode       string
-	FakeSNI    string
-	TTL        int
-	AutoTTL    bool
-	SplitDelay time.Duration
-	SplitChunk int
+	Mode        string
+	FakeSNI     string
+	TTL         int
+	AutoTTL     bool
+	Strict      bool
+	ForceDrop   int // -1 = auto, else dropKindTTL/dropKindIPOpt/dropKindMD5
+	SplitDelay  time.Duration
+	SplitChunk  int
+	Controllers []Controller
+	LogInfo     func(msg string)
+	LogWarn     func(msg string)
 }
 
-type swapResult struct {
+type sendResult struct {
+	kind       int
 	ttlUsed    int
 	ttlTooHigh bool
-	tainted    bool
+	queued     bool
 	err        error
 }
 
-// Conn wraps a TCP net.Conn and applies AlfredSni decoy page-swap / SNI-split on the first TLS ClientHello.
+// Conn wraps a TCP net.Conn and applies AlfredSni decoy page-swap / SNI-split on TLS ClientHello.
 type Conn struct {
 	net.Conn
 	cfg        Config
 	redial     func() (net.Conn, error)
 	mu         sync.Mutex
-	firstDone  bool
+	phase      int // 0=before first write, 1=after first hello (allow HRR), 2=passthrough
 	decoyBuild func(name string, below int) []byte
 	cache      *PrefixCache
+	decoySID   atomic.Pointer[[]byte]
+	reported   atomic.Bool
+	activeKind atomic.Int32
+	activeTTL  atomic.Int32
+	closing    atomic.Bool
 }
 
-// NewConn creates an AlfredSni wrapper around c. redial is optional and enables transparent
-// 1-shot retry with SNI-split on a fresh socket when an early ACK proves the low TTL was too high.
+// NewConn creates an AlfredSni wrapper around c.
 func NewConn(c net.Conn, cfg Config, redial func() (net.Conn, error)) *Conn {
 	if cfg.Mode == "" {
 		cfg.Mode = ModeAuto
@@ -548,11 +884,26 @@ func NewConn(c net.Conn, cfg Config, redial func() (net.Conn, error)) *Conn {
 	if cfg.SplitDelay < 0 {
 		cfg.SplitDelay = DefaultSplitDelay
 	}
+	if cfg.ForceDrop < -1 || cfg.ForceDrop >= dropKindCount {
+		cfg.ForceDrop = -1
+	}
 	return &Conn{
 		Conn:   c,
 		cfg:    cfg,
 		redial: redial,
 		cache:  defaultCache,
+	}
+}
+
+func (c *Conn) logInfo(msg string) {
+	if c.cfg.LogInfo != nil {
+		c.cfg.LogInfo(msg)
+	}
+}
+
+func (c *Conn) logWarn(msg string) {
+	if c.cfg.LogWarn != nil {
+		c.cfg.LogWarn(msg)
 	}
 }
 
@@ -568,18 +919,63 @@ func (c *Conn) SetDecoyHello(fn func(name string, below int) []byte) {
 	c.mu.Unlock()
 }
 
-func (c *Conn) buildDecoy(fakeSNI string, targetLen int) []byte {
+func (c *Conn) Close() error {
+	c.closing.Store(true)
+	return c.Conn.Close()
+}
+
+func (c *Conn) buildDecoy(fakeSNI string, realHello []byte) []byte {
+	targetLen := len(realHello)
+	realSID, _ := ExtractSessionID(realHello)
 	c.mu.Lock()
 	fn := c.decoyBuild
 	c.mu.Unlock()
+
 	if fn != nil {
-		// If uTLS yields a smaller ClientHello, pad it up? No, page-swap requires exact targetLen,
-		// so only use uTLS raw hello when its exact length matches, else build our exact-length GREASE decoy.
-		if raw := fn(fakeSNI, targetLen+1); len(raw) == targetLen {
-			return raw
+		if raw := fn(fakeSNI, targetLen+1); len(raw) > 0 && len(raw) <= targetLen {
+			if padded := PadClientHello(raw, targetLen); len(padded) == targetLen {
+				if sid, ok := ExtractSessionID(padded); !ok || !bytes.Equal(sid, realSID) {
+					return padded
+				}
+			}
 		}
 	}
-	return BuildDecoyHello(fakeSNI, targetLen)
+	if decoy := BuildDecoyHello(fakeSNI, targetLen, realSID); len(decoy) == targetLen {
+		return decoy
+	}
+	// If custom fakeSNI was too long for targetLen, fall back to a short built-in CDN SNI.
+	for i := 0; i < 4; i++ {
+		alt := PickDefaultSNI()
+		if alt == fakeSNI {
+			continue
+		}
+		if decoy := BuildDecoyHello(alt, targetLen, realSID); len(decoy) == targetLen {
+			return decoy
+		}
+	}
+	return nil
+}
+
+func (c *Conn) reportReached(addr net.Addr, kind int, ttlUsed int, reason string) {
+	if !c.reported.CompareAndSwap(false, true) {
+		return
+	}
+	c.logWarn(fmt.Sprintf("alfredsni: decoy (%s, ttl=%d) reached %v (%s)", dropKindName(kind), ttlUsed, addr, reason))
+	c.cache.RecordReached(addr, kind, ttlUsed)
+}
+
+func (c *Conn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		if sid := c.decoySID.Load(); sid != nil && (n >= 44 || p[0] != 0x16) {
+			if c.decoySID.CompareAndSwap(sid, nil) {
+				if rsid, ok := ExtractSessionID(p[:n]); ok && bytes.Equal(rsid, *sid) {
+					c.reportReached(c.Conn.RemoteAddr(), int(c.activeKind.Load()), int(c.activeTTL.Load()), "TLS 1.3 ServerHello echoed decoy SessionID")
+				}
+			}
+		}
+	}
+	return n, err
 }
 
 func writeAll(c net.Conn, b []byte) error {
@@ -621,94 +1017,257 @@ func (c *Conn) writeSNISplit(dst net.Conn, b []byte, info ClientHelloInfo) error
 	return writeAll(dst, b[splitAt:])
 }
 
+func (c *Conn) pickDrop(dst net.Conn) (kind int, ttl int, ok bool) {
+	isV6 := isNativeIPv6(dst.RemoteAddr())
+	if c.cfg.ForceDrop >= 0 {
+		if !dropSupported(c.cfg.ForceDrop, isV6) {
+			return 0, 0, false
+		}
+		t := c.cfg.TTL
+		if c.cfg.AutoTTL && c.cfg.ForceDrop == dropKindTTL {
+			t = c.resolveAutoTTL(dst)
+		}
+		return c.cfg.ForceDrop, clampTTL(t), true
+	}
+
+	if c.cfg.Mode == ModeMirage {
+		t := c.cfg.TTL
+		if c.cfg.AutoTTL {
+			t = c.resolveAutoTTL(dst)
+		}
+		return dropKindTTL, clampTTL(t), true
+	}
+
+	// Auto mode: try TTL (with active hop probing), then IP_OPTIONS (IPv4), then TCP_MD5SIG.
+	candidates := []int{dropKindTTL, dropKindIPOpt, dropKindMD5}
+	for round := 0; round < 2; round++ {
+		for _, k := range candidates {
+			if !dropSupported(k, isV6) || !c.cache.DropUsable(dst.RemoteAddr(), k) {
+				continue
+			}
+			if k == dropKindTTL {
+				return dropKindTTL, c.resolveAutoTTL(dst), true
+			}
+			return k, 0, true
+		}
+		if round == 0 {
+			// If called when all cooldowns elapsed or none matched yet, clear once and stop if still unusable.
+			if c.cache.PrefersSplit(dst.RemoteAddr()) {
+				return 0, 0, false
+			}
+			c.cache.ClearCooldowns(dst.RemoteAddr())
+		}
+	}
+	return 0, 0, false
+}
+
+func (c *Conn) resolveAutoTTL(dst net.Conn) int {
+	addr := dst.RemoteAddr()
+	if hop, fresh := c.cache.CachedHop(addr); fresh {
+		if hop >= 2 {
+			return c.cache.TTL(addr, max(2, min(32, hop-2)))
+		}
+		return c.cache.TTL(addr, c.cfg.TTL)
+	}
+	if hop := measureHop(dst, c.cfg.Controllers, c.logWarn); hop > 0 {
+		c.cache.StoreHop(addr, hop)
+		c.logInfo(fmt.Sprintf("alfredsni: measured hop=%d for %v", hop, addr))
+		if hop >= 2 {
+			return c.cache.TTL(addr, max(2, min(32, hop-2)))
+		}
+	} else {
+		c.cache.StoreHop(addr, 0)
+		c.logInfo(fmt.Sprintf("alfredsni: hop probe returned 0 for %v, using ttl=%d", addr, c.cache.TTL(addr, c.cfg.TTL)))
+	}
+	return c.cache.TTL(addr, c.cfg.TTL)
+}
+
 func (c *Conn) Write(b []byte) (int, error) {
 	c.mu.Lock()
-	if c.firstDone {
+	phase := c.phase
+	if phase >= 2 || len(b) == 0 || len(b) > 16384 || c.cfg.Mode == ModeDirect {
 		dst := c.Conn
 		c.mu.Unlock()
 		return dst.Write(b)
 	}
-	c.firstDone = true
+	if phase == 1 {
+		if IsChangeCipherSpec(b) {
+			dst := c.Conn
+			c.mu.Unlock()
+			return dst.Write(b)
+		}
+		c.phase = 2
+		off := SecondClientHelloOffset(b)
+		dst := c.Conn
+		c.mu.Unlock()
+		if off < 0 {
+			return dst.Write(b)
+		}
+		if off > 0 {
+			if err := writeAll(dst, b[:off]); err != nil {
+				return 0, err
+			}
+		}
+		if err := c.sendSpoofed(dst, b[off:], false); err != nil {
+			return 0, err
+		}
+		return len(b), nil
+	}
+	c.phase = 1
 	dst := c.Conn
 	c.mu.Unlock()
 
-	if c.cfg.Mode == ModeDirect || len(b) == 0 || len(b) > 16384 {
-		return dst.Write(b)
-	}
 	info := ParseClientHello(b)
 	if !info.IsClientHello {
 		return dst.Write(b)
 	}
+	if err := c.sendSpoofed(dst, b, true); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
 
+func (c *Conn) fallbackSplit(dst net.Conn, b []byte, info ClientHelloInfo, reason string, allowRedial bool) error {
+	if c.cfg.Strict {
+		_ = dst.Close()
+		err := fmt.Errorf("alfredsni strict: %s", reason)
+		c.logWarn(err.Error())
+		return err
+	}
+	c.logWarn(fmt.Sprintf("alfredsni: falling back to SNI-split for %v (%s)", dst.RemoteAddr(), reason))
+	target := dst
+	if allowRedial && c.redial != nil {
+		if fresh, err := c.redial(); err == nil {
+			_ = dst.Close()
+			c.mu.Lock()
+			c.Conn = fresh
+			c.mu.Unlock()
+			target = fresh
+		}
+	}
+	if err := c.writeSNISplit(target, b, info); err != nil {
+		return err
+	}
+	c.cache.RecordSuccess(target.RemoteAddr(), false, -1, c.cfg.TTL)
+	return nil
+}
+
+func (c *Conn) sendSpoofed(dst net.Conn, b []byte, isFirst bool) error {
+	info := ParseClientHello(b)
+	if !info.IsClientHello {
+		return writeAll(dst, b)
+	}
 	if c.cfg.Mode == ModeSplit {
 		if err := c.writeSNISplit(dst, b, info); err != nil {
-			return 0, err
+			return err
 		}
-		c.cache.RecordSuccess(dst.RemoteAddr(), false, c.cfg.TTL)
-		return len(b), nil
+		c.cache.RecordSuccess(dst.RemoteAddr(), false, -1, c.cfg.TTL)
+		return nil
 	}
-
-	if c.cfg.Mode == ModeAuto && c.cache.PrefersSplit(dst.RemoteAddr()) {
-		if err := c.writeSNISplit(dst, b, info); err != nil {
-			return 0, err
-		}
-		c.cache.RecordSuccess(dst.RemoteAddr(), false, c.cfg.TTL)
-		return len(b), nil
+	if c.cfg.Mode == ModeAuto && c.cfg.ForceDrop < 0 && c.cache.PrefersSplit(dst.RemoteAddr()) {
+		return c.fallbackSplit(dst, b, info, "prefix in split backoff", false)
+	}
+	if incompatible, why := checkSocketIncompatible(dst); incompatible {
+		return c.fallbackSplit(dst, b, info, why, false)
 	}
 
 	fakeSNI := c.cfg.FakeSNI
 	if fakeSNI == "" {
 		fakeSNI = PickDefaultSNI()
 	}
-	decoy := c.buildDecoy(fakeSNI, len(b))
+	decoy := c.buildDecoy(fakeSNI, b)
 	if len(decoy) != len(b) {
-		if err := c.writeSNISplit(dst, b, info); err != nil {
-			return 0, err
-		}
-		c.cache.RecordSuccess(dst.RemoteAddr(), false, c.cfg.TTL)
-		return len(b), nil
+		return c.fallbackSplit(dst, b, info, "could not build exact-length decoy ClientHello", false)
 	}
 
-	lowTTL := c.cfg.TTL
-	if c.cfg.AutoTTL {
-		lowTTL = clampTTL(c.cache.TTL(dst.RemoteAddr(), c.cfg.TTL))
-	}
-	res := sendDecoySwap(dst, decoy, b, lowTTL)
-	if res.err == nil && !res.ttlTooHigh {
-		c.cache.RecordSuccess(dst.RemoteAddr(), true, res.ttlUsed)
-		return len(b), nil
+	kind, lowTTL, ok := c.pickDrop(dst)
+	if !ok {
+		c.cache.RecordSplitBackoff(dst.RemoteAddr())
+		return c.fallbackSplit(dst, b, info, "no usable decoy drop method", false)
 	}
 
-	if res.tainted || res.ttlTooHigh {
-		c.cache.RecordFail(dst.RemoteAddr(), res.ttlTooHigh, res.ttlUsed)
-		if c.redial != nil {
-			fresh, err := c.redial()
-			if err == nil {
-				_ = dst.Close()
-				c.mu.Lock()
-				c.Conn = fresh
-				c.mu.Unlock()
-				if err := c.writeSNISplit(fresh, b, info); err != nil {
-					return 0, err
-				}
-				c.cache.RecordSuccess(fresh.RemoteAddr(), false, res.ttlUsed)
-				return len(b), nil
+	if isFirst {
+		c.activeKind.Store(int32(kind))
+		c.activeTTL.Store(int32(lowTTL))
+		if dsid, has := ExtractSessionID(decoy); has {
+			rsid, _ := ExtractSessionID(b)
+			if !bytes.Equal(dsid, rsid) {
+				c.decoySID.Store(&dsid)
 			}
 		}
-		if res.err != nil {
-			return 0, res.err
-		}
-		// Without a redial hook, the decoy bytes are already on the wire; return len(b) only if caller retries.
-		return len(b), nil
 	}
 
-	// Untainted syscall failure (e.g. non-Linux stub or Sendfile unsupported before bytes left): split cleanly.
-	c.cache.RecordFail(dst.RemoteAddr(), false, res.ttlUsed)
-	if err := c.writeSNISplit(dst, b, info); err != nil {
-		return 0, err
+	res := sendDecoySwap(dst, decoy, b, kind, lowTTL, c.logWarn, c.logInfo, isFirst, func(addr net.Addr, k, t int, why string) {
+		c.reportReached(addr, k, t, why)
+	}, func() bool {
+		return c.closing.Load() || c.reported.Load()
+	})
+
+	if res.err == nil && !res.ttlTooHigh {
+		c.logInfo(fmt.Sprintf("alfredsni: decoy sent via %s ttl=%d to %v (%dB)", dropKindName(kind), lowTTL, dst.RemoteAddr(), len(b)))
+		return nil
 	}
-	c.cache.RecordSuccess(dst.RemoteAddr(), false, res.ttlUsed)
-	return len(b), nil
+
+	// If nothing was queued on the socket, fall back cleanly on the same socket.
+	if !res.queued {
+		c.logWarn(fmt.Sprintf("alfredsni: decoy send failed before queuing (%s ttl=%d): %v", dropKindName(kind), lowTTL, res.err))
+		c.cache.RecordDropFail(dst.RemoteAddr(), kind, lowTTL)
+		return c.fallbackSplit(dst, b, info, fmt.Sprintf("decoy send error: %v", res.err), false)
+	}
+
+	// Decoy reached the server or swap errored after queuing: retry once with lower TTL before SNI-split.
+	if res.ttlTooHigh {
+		c.reportReached(dst.RemoteAddr(), kind, lowTTL, "early ACK before swap")
+	} else {
+		c.logWarn(fmt.Sprintf("alfredsni: decoy swap error after queuing (%s ttl=%d): %v", dropKindName(kind), lowTTL, res.err))
+		c.cache.RecordDropFail(dst.RemoteAddr(), kind, lowTTL)
+	}
+
+	if isFirst && c.redial != nil && kind == dropKindTTL && lowTTL > 2 && c.cfg.Mode == ModeAuto {
+		retryTTL := lowTTL - 2
+		if retryTTL < 2 {
+			retryTTL = 2
+		}
+		if fresh, err := c.redial(); err == nil {
+			_ = dst.Close()
+			c.mu.Lock()
+			c.Conn = fresh
+			c.mu.Unlock()
+			c.activeTTL.Store(int32(retryTTL))
+			c.reported.Store(false)
+			c.logInfo(fmt.Sprintf("alfredsni: retrying decoy with lower ttl=%d on %v", retryTTL, fresh.RemoteAddr()))
+			res2 := sendDecoySwap(fresh, decoy, b, dropKindTTL, retryTTL, c.logWarn, c.logInfo, true, func(addr net.Addr, k, t int, why string) {
+				c.reportReached(addr, k, t, why)
+			}, func() bool {
+				return c.closing.Load() || c.reported.Load()
+			})
+			if res2.err == nil && !res2.ttlTooHigh {
+				return nil
+			}
+			if res2.ttlTooHigh {
+				c.reportReached(fresh.RemoteAddr(), dropKindTTL, retryTTL, "early ACK on retry")
+			}
+			return c.fallbackSplit(fresh, b, info, fmt.Sprintf("retry ttl=%d failed", retryTTL), res2.queued)
+		}
+	}
+
+	if c.cfg.Strict && res.err != nil {
+		return res.err
+	}
+	return c.fallbackSplit(dst, b, info, "decoy tainted after send", true)
+}
+
+func dropKindName(kind int) string {
+	switch kind {
+	case dropKindTTL:
+		return "ttl"
+	case dropKindIPOpt:
+		return "ipopt"
+	case dropKindMD5:
+		return "md5"
+	default:
+		return "unknown"
+	}
 }
 
 func unwrapTCPConn(c net.Conn) *net.TCPConn {
@@ -754,16 +1313,71 @@ package alfredsni
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-var pageFence uint32
+const (
+	tcpStateEstablished = 1
+	tcpStateCloseWait   = 8
+	tcpStateClose       = 7
+
+	queueWaitTimeout = time.Second
+	settleMin        = 5 * time.Millisecond
+	settleMax        = 60 * time.Millisecond
+	watchAckWait     = 4 * time.Second
+	watchVerdictWait = 3 * time.Second
+
+	hopProbeTimeout = 2500 * time.Millisecond
+	hopGraceWindow  = 20 * time.Millisecond
+	hopMaxTTL       = 30
+	hopFineFlows    = 2
+)
+
+var (
+	pageFence     uint32
+	memfdDisabled atomic.Bool
+	ipOptNops     = []byte{1, 1, 1, 1}
+	md5ProbeKey   = []byte("alfredsni")
+	hopCoarseTTLs = []int{4, 6, 10, 16, 24}
+
+	md5SupportOnce sync.Once
+	md5SupportVal  bool
+)
+
+func md5Supported() bool {
+	md5SupportOnce.Do(func() {
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return
+		}
+		defer unix.Close(fd)
+		md5SupportVal = setTCPMD5(fd, net.IPv4(127, 0, 0, 1), md5ProbeKey) == nil
+	})
+	return md5SupportVal
+}
+
+func dropSupported(kind int, isV6 bool) bool {
+	switch kind {
+	case dropKindTTL:
+		return true
+	case dropKindIPOpt:
+		return !isV6
+	case dropKindMD5:
+		return md5Supported()
+	default:
+		return false
+	}
+}
 
 func isNativeIPv6(addr net.Addr) bool {
 	if addr == nil {
@@ -786,57 +1400,309 @@ func isNativeIPv6(addr net.Addr) bool {
 	}
 }
 
-func getEffectiveTTL(fd int, isV6 bool) int {
-	if isV6 {
-		if v, err := unix.GetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS); err == nil && v > 0 {
-			return v
+func checkSocketIncompatible(dst net.Conn) (bool, string) {
+	sc := unwrapSyscallConn(dst)
+	if sc == nil {
+		return true, "underlying conn does not expose syscall.Conn"
+	}
+	rc, err := sc.SyscallConn()
+	if err != nil {
+		return true, err.Error()
+	}
+	var tfo, proto int
+	_ = rc.Control(func(fd uintptr) {
+		tfo, _ = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_FASTOPEN_CONNECT)
+		proto, _ = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PROTOCOL)
+	})
+	if tfo != 0 {
+		return true, "incompatible with tcpFastOpen"
+	}
+	if proto == unix.IPPROTO_MPTCP {
+		return true, "incompatible with tcpMptcp"
+	}
+	return false, ""
+}
+
+func readTCPInfo(rc syscall.RawConn) *unix.TCPInfo {
+	var info *unix.TCPInfo
+	_ = rc.Control(func(fd uintptr) {
+		if ti, err := unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO); err == nil {
+			info = ti
 		}
-		return 64
-	}
-	if v, err := unix.GetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_TTL); err == nil && v > 0 {
-		return v
-	}
-	return 64
+	})
+	return info
 }
 
-func setEffectiveTTL(fd int, isV6 bool, ttl int) error {
+func ttlOpt(isV6 bool) (level, opt int) {
 	if isV6 {
-		return unix.SetsockoptInt(fd, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, ttl)
+		return unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS
 	}
-	return unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_TTL, ttl)
+	return unix.IPPROTO_IP, unix.IP_TTL
 }
 
-func openTempPageFile() (fd int, cleanup func(), err error) {
+func setTCPMD5(fd int, ip net.IP, key []byte) error {
+	s := &unix.TCPMD5Sig{Keylen: uint16(len(key))}
+	copy(s.Key[:], key)
+	a := (*[128]byte)(unsafe.Pointer(&s.Addr))
+	if v4 := ip.To4(); v4 != nil {
+		*(*uint16)(unsafe.Pointer(&a[0])) = unix.AF_INET
+		copy(a[4:8], v4)
+	} else {
+		*(*uint16)(unsafe.Pointer(&a[0])) = unix.AF_INET6
+		copy(a[8:24], ip.To16())
+	}
+	return unix.SetsockoptTCPMD5Sig(fd, unix.IPPROTO_TCP, unix.TCP_MD5SIG, s)
+}
+
+func applyDrop(fd int, kind int, ttl int, ip net.IP, isV6 bool) (func(int) error, error) {
+	switch kind {
+	case dropKindTTL:
+		level, opt := ttlOpt(isV6)
+		old, err := unix.GetsockoptInt(fd, level, opt)
+		if err != nil || old <= 0 {
+			old = 64
+		}
+		if err := unix.SetsockoptInt(fd, level, opt, clampTTL(ttl)); err != nil {
+			return nil, err
+		}
+		return func(f int) error { return unix.SetsockoptInt(f, level, opt, old) }, nil
+	case dropKindIPOpt:
+		if err := unix.SetsockoptString(fd, unix.IPPROTO_IP, unix.IP_OPTIONS, string(ipOptNops)); err != nil {
+			return nil, err
+		}
+		return func(f int) error { return unix.SetsockoptString(f, unix.IPPROTO_IP, unix.IP_OPTIONS, "") }, nil
+	case dropKindMD5:
+		if err := setTCPMD5(fd, ip, md5ProbeKey); err != nil {
+			return nil, err
+		}
+		return func(f int) error { return setTCPMD5(f, ip, nil) }, nil
+	default:
+		return nil, fmt.Errorf("alfredsni: unsupported drop kind %d", kind)
+	}
+}
+
+type decoyBuf struct {
+	mem   []byte
+	memfd int
+	file  *os.File
+	pipe  [2]int
+	mode  string
+}
+
+func (b *decoyBuf) close() {
+	if b.mem != nil {
+		_ = unix.Munmap(b.mem)
+		b.mem = nil
+	}
+	if b.memfd >= 0 {
+		_ = unix.Close(b.memfd)
+		b.memfd = -1
+	}
+	if b.file != nil {
+		_ = b.file.Close()
+		b.file = nil
+	}
+	for i := range b.pipe {
+		if b.pipe[i] >= 0 {
+			_ = unix.Close(b.pipe[i])
+			b.pipe[i] = -1
+		}
+	}
+}
+
+func newDecoyBuf(decoy []byte, logWarn func(string)) (*decoyBuf, error) {
+	const rw = unix.PROT_READ | unix.PROT_WRITE
+	n := len(decoy)
+
+	// 1. Primary: memfd_create (RAM-only, works on Android without TMPDIR or filesystem).
+	if !memfdDisabled.Load() {
+		fd, err := unix.MemfdCreate("alfredsni-decoy", unix.MFD_CLOEXEC)
+		if err == nil {
+			b := &decoyBuf{memfd: fd, pipe: [2]int{-1, -1}, mode: "memfd+sendfile"}
+			if err = unix.Ftruncate(fd, int64(n)); err == nil {
+				if b.mem, err = unix.Mmap(fd, 0, n, rw, unix.MAP_SHARED); err == nil {
+					copy(b.mem, decoy)
+					return b, nil
+				}
+			}
+			b.close()
+			if logWarn != nil {
+				logWarn(fmt.Sprintf("alfredsni: memfd setup failed (%v), trying vmsplice", err))
+			}
+		} else {
+			if err == unix.ENOSYS || err == unix.EPERM || err == unix.EACCES {
+				memfdDisabled.Store(true)
+			}
+			if logWarn != nil {
+				logWarn(fmt.Sprintf("alfredsni: memfd_create failed (%v), trying vmsplice", err))
+			}
+		}
+	}
+
+	// 2. Fallback: anonymous MAP_SHARED page + pipe2 + vmsplice/splice (RAM-only, zero TMPDIR).
+	mem, err := unix.Mmap(-1, 0, n, rw, unix.MAP_SHARED|unix.MAP_ANONYMOUS)
+	if err == nil {
+		b := &decoyBuf{mem: mem, memfd: -1, pipe: [2]int{-1, -1}, mode: "vmsplice+splice"}
+		if err = unix.Pipe2(b.pipe[:], unix.O_CLOEXEC); err == nil {
+			copy(b.mem, decoy)
+			return b, nil
+		}
+		b.close()
+		if logWarn != nil {
+			logWarn(fmt.Sprintf("alfredsni: pipe2 failed (%v), trying temp file", err))
+		}
+	}
+
+	// 3. Last-resort fallback: temp file under os.TempDir() (TMPDIR is set to cacheDir in CoreRuntime.kt).
 	dir := os.TempDir()
-	if ffd, e := unix.Open(dir, unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0o600); e == nil && ffd >= 0 {
-		return ffd, func() { _ = unix.Close(ffd) }, nil
-	}
-	f, e := os.CreateTemp(dir, ".asni-*")
-	if e != nil {
-		return -1, nil, e
-	}
-	_ = os.Remove(f.Name())
-	return int(f.Fd()), func() { _ = f.Close() }, nil
-}
-
-func writeFullFD(fd int, b []byte) error {
-	for len(b) > 0 {
-		n, err := unix.Write(fd, b)
-		if n > 0 {
-			b = b[n:]
+	var ffd = -1
+	var tmpFile *os.File
+	if ofd, e := unix.Open(dir, unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0o600); e == nil && ofd >= 0 {
+		ffd = ofd
+	} else {
+		f, e2 := os.CreateTemp(dir, ".asni-*")
+		if e2 != nil {
+			return nil, fmt.Errorf("alfredsni: all decoy buffer backends failed (tempdir=%s: %w)", dir, e2)
 		}
-		if err == unix.EINTR {
+		_ = os.Remove(f.Name())
+		tmpFile = f
+		ffd = int(f.Fd())
+	}
+	b := &decoyBuf{memfd: -1, file: tmpFile, pipe: [2]int{-1, -1}, mode: "tmpfile+sendfile"}
+	if tmpFile == nil {
+		b.memfd = ffd
+	}
+	for written := 0; written < n; {
+		w, e := unix.Write(ffd, decoy[written:])
+		if w > 0 {
+			written += w
+		}
+		if e == unix.EINTR {
 			continue
 		}
-		if err != nil {
-			return err
+		if e != nil {
+			b.close()
+			return nil, fmt.Errorf("alfredsni: tmpfile write failed: %w", e)
 		}
 	}
-	return nil
+	if b.mem, err = unix.Mmap(ffd, 0, n, rw, unix.MAP_SHARED); err != nil {
+		b.close()
+		return nil, fmt.Errorf("alfredsni: tmpfile mmap failed: %w", err)
+	}
+	return b, nil
 }
 
-func sendDecoySwap(dst net.Conn, decoy, real []byte, lowTTL int) swapResult {
-	res := swapResult{ttlUsed: clampTTL(lowTTL)}
+func writeAllRaw(rc syscall.RawConn, step func(fd int) (bool, error)) error {
+	var serr error
+	err := rc.Write(func(fd uintptr) bool {
+		for {
+			done, e := step(int(fd))
+			if e == unix.EINTR {
+				continue
+			}
+			if e == unix.EAGAIN || e == unix.EWOULDBLOCK {
+				return false
+			}
+			if e != nil || done {
+				serr = e
+				return true
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return serr
+}
+
+func (b *decoyBuf) send(rc syscall.RawConn) error {
+	total := len(b.mem)
+	if b.mode == "vmsplice+splice" {
+		iov := []unix.Iovec{{Base: unsafe.SliceData(b.mem)}}
+		iov[0].SetLen(total)
+		q, err := unix.Vmsplice(b.pipe[1], iov, 0)
+		if err != nil {
+			return fmt.Errorf("vmsplice failed: %w", err)
+		}
+		if q != total {
+			return fmt.Errorf("vmsplice short write: %d/%d", q, total)
+		}
+		rem := total
+		return writeAllRaw(rc, func(fd int) (bool, error) {
+			if rem <= 0 {
+				return true, nil
+			}
+			n, e := unix.Splice(b.pipe[0], nil, fd, nil, rem, 0)
+			if n > 0 {
+				rem -= int(n)
+			}
+			if e == nil && n == 0 {
+				return false, errors.New("splice returned 0")
+			}
+			return rem <= 0, e
+		})
+	}
+	srcFD := b.memfd
+	if b.file != nil {
+		srcFD = int(b.file.Fd())
+	}
+	var off int64
+	return writeAllRaw(rc, func(fd int) (bool, error) {
+		if off >= int64(total) {
+			return true, nil
+		}
+		n, e := unix.Sendfile(fd, srcFD, &off, total-int(off))
+		if e == nil && n == 0 {
+			return false, errors.New("sendfile returned 0")
+		}
+		return off >= int64(total), e
+	})
+}
+
+func waitQueueEmpty(rc syscall.RawConn, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		ti := readTCPInfo(rc)
+		if ti == nil || ti.Notsent_bytes == 0 {
+			return true
+		}
+		if ti.State == tcpStateClose {
+			return false
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func extractRemoteIP(addr net.Addr) net.IP {
+	if ta, ok := addr.(*net.TCPAddr); ok && ta != nil {
+		return ta.IP
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return nil
+	}
+	return net.ParseIP(host)
+}
+
+func sendDecoySwap(
+	dst net.Conn,
+	decoy, real []byte,
+	kind int,
+	lowTTL int,
+	logWarn func(string),
+	logInfo func(string),
+	watch bool,
+	onReached func(addr net.Addr, kind int, ttl int, reason string),
+	shouldStop func() bool,
+) sendResult {
+	res := sendResult{kind: kind, ttlUsed: clampTTL(lowTTL)}
+	if len(decoy) != len(real) || len(real) == 0 {
+		res.err = errors.New("alfredsni: decoy and real lengths differ")
+		return res
+	}
 	sc := unwrapSyscallConn(dst)
 	if sc == nil {
 		res.err = errors.New("alfredsni: underlying conn does not expose syscall.Conn")
@@ -848,107 +1714,356 @@ func sendDecoySwap(dst net.Conn, decoy, real []byte, lowTTL int) swapResult {
 		return res
 	}
 
-	ffd, closeFile, err := openTempPageFile()
+	buf, err := newDecoyBuf(decoy, logWarn)
 	if err != nil {
 		res.err = err
 		return res
 	}
-	defer closeFile()
+	defer buf.close()
 
-	if err := writeFullFD(ffd, decoy); err != nil {
-		res.err = err
-		return res
+	_ = rc.Control(func(fd uintptr) {
+		_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
+	})
+
+	// Ensure no prior bytes leave the socket with the decoy drop option applied.
+	waitQueueEmpty(rc, 100*time.Millisecond)
+	before := readTCPInfo(rc)
+	settle := settleMin
+	if before != nil && before.Rtt > 0 {
+		paced := time.Duration(before.Rtt/2+before.Rttvar) * time.Microsecond
+		if paced < settleMin {
+			paced = settleMin
+		}
+		if paced > settleMax {
+			paced = settleMax
+		}
+		settle = paced
 	}
-	mapped, err := unix.Mmap(ffd, 0, len(decoy), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	if err != nil {
-		res.err = err
-		return res
-	}
-	defer func() { _ = unix.Munmap(mapped) }()
 
 	isV6 := isNativeIPv6(dst.RemoteAddr())
-	var innerErr error
-	ctrlErr := rc.Control(func(fd uintptr) {
-		sockFD := int(fd)
-		_ = unix.SetsockoptInt(sockFD, unix.IPPROTO_TCP, unix.TCP_NODELAY, 1)
-		origTTL := getEffectiveTTL(sockFD, isV6)
-
-		targetWait := 6 * time.Millisecond
-		if ti, e := unix.GetsockoptTCPInfo(sockFD, unix.IPPROTO_TCP, unix.TCP_INFO); e == nil && ti.Rtt > 0 {
-			paced := time.Duration(ti.Rtt/6) * time.Microsecond
-			if paced < 2*time.Millisecond {
-				paced = 2 * time.Millisecond
-			}
-			if paced > 12*time.Millisecond {
-				paced = 12 * time.Millisecond
-			}
-			targetWait = paced
-		}
-
-		if e := setEffectiveTTL(sockFD, isV6, res.ttlUsed); e != nil {
-			innerErr = e
-			return
-		}
-		defer func() {
-			_ = setEffectiveTTL(sockFD, isV6, origTTL)
-		}()
-
-		var off int64
-		sent := 0
-		deadline := time.Now().Add(50 * time.Millisecond)
-		for sent < len(decoy) {
-			n, e := unix.Sendfile(sockFD, ffd, &off, len(decoy)-sent)
-			if n > 0 {
-				sent += n
-			}
-			if e == unix.EINTR {
-				continue
-			}
-			if e == unix.EAGAIN || e == unix.EWOULDBLOCK {
-				if time.Now().After(deadline) {
-					innerErr = e
-					res.tainted = sent > 0
-					return
-				}
-				time.Sleep(500 * time.Microsecond)
-				continue
-			}
-			if e != nil {
-				innerErr = e
-				res.tainted = sent > 0
-				return
-			}
-			if n == 0 {
-				innerErr = errors.New("alfredsni: sendfile returned 0")
-				res.tainted = sent > 0
-				return
-			}
-		}
-
-		// Poll TCP_INFO briefly while the low-TTL decoy travels toward the DPI box.
-		// If unacked drops to 0 after >=1ms, the real server already ACKed the decoy (TTL too high).
-		waited := time.Duration(0)
-		for waited < targetWait {
-			time.Sleep(500 * time.Microsecond)
-			waited += 500 * time.Microsecond
-			if ti, e := unix.GetsockoptTCPInfo(sockFD, unix.IPPROTO_TCP, unix.TCP_INFO); e == nil {
-				if ti.Unacked == 0 && waited >= time.Millisecond {
-					res.ttlTooHigh = true
-					break
-				}
-			}
-		}
-
-		// Swap page-cache contents to the real ClientHello so kernel retransmission sends the real handshake.
-		copy(mapped, real)
-		atomic.AddUint32(&pageFence, 1)
-	})
-	if ctrlErr != nil {
-		res.err = ctrlErr
+	remoteIP := extractRemoteIP(dst.RemoteAddr())
+	var undo func(int) error
+	var optErr error
+	if cerr := rc.Control(func(fd uintptr) {
+		undo, optErr = applyDrop(int(fd), kind, res.ttlUsed, remoteIP, isV6)
+	}); cerr != nil {
+		res.err = cerr
 		return res
 	}
-	res.err = innerErr
+	if optErr != nil {
+		res.err = fmt.Errorf("alfredsni: apply %s failed: %w", dropKindName(kind), optErr)
+		return res
+	}
+
+	// From here on, decoy bytes may enter the wire.
+	res.queued = true
+	sendErr := buf.send(rc)
+	if sendErr == nil {
+		if !waitQueueEmpty(rc, queueWaitTimeout) {
+			sendErr = fmt.Errorf("alfredsni: decoy still unsent after %v", queueWaitTimeout)
+		} else {
+			// Give the NIC/qdisc a short settle window while the low-TTL decoy leaves the device.
+			// Never overwrite before Notsent_bytes == 0, and detect an early ACK immediately.
+			waited := time.Duration(0)
+			for waited < settle {
+				step := time.Millisecond
+				if settle-waited < step {
+					step = settle - waited
+				}
+				time.Sleep(step)
+				waited += step
+				if ti := readTCPInfo(rc); ti != nil && before != nil && waited >= time.Millisecond {
+					if ti.Bytes_acked-before.Bytes_acked >= uint64(len(real)) {
+						res.ttlTooHigh = true
+						break
+					}
+				}
+			}
+			// Swap the shared RAM page to the real ClientHello for kernel retransmission.
+			copy(buf.mem, real)
+			atomic.AddUint32(&pageFence, 1)
+		}
+	}
+
+	var undoErr error
+	if cerr := rc.Control(func(fd uintptr) {
+		undoErr = undo(int(fd))
+	}); cerr != nil {
+		undoErr = cerr
+	}
+	if sendErr != nil {
+		res.err = sendErr
+		return res
+	}
+	if undoErr != nil {
+		res.err = fmt.Errorf("alfredsni: restore %s failed: %w", dropKindName(kind), undoErr)
+		return res
+	}
+
+	if watch && before != nil && !res.ttlTooHigh {
+		addr := dst.RemoteAddr()
+		go watchHandshake(rc, addr, before, len(real), kind, res.ttlUsed, onReached, logInfo, logWarn, shouldStop)
+	}
 	return res
+}
+
+func watchHandshake(
+	rc syscall.RawConn,
+	addr net.Addr,
+	before *unix.TCPInfo,
+	payloadLen int,
+	kind int,
+	ttlUsed int,
+	onReached func(addr net.Addr, kind int, ttl int, reason string),
+	logInfo func(string),
+	logWarn func(string),
+	shouldStop func() bool,
+) {
+	ackDeadline := time.Now().Add(watchAckWait)
+	verdictDeadline := time.Now().Add(watchVerdictWait)
+	wait := 2 * time.Millisecond
+	checkedDrop := false
+	for {
+		if shouldStop != nil && shouldStop() {
+			return
+		}
+		ti := readTCPInfo(rc)
+		if ti == nil || ti.State == tcpStateClose {
+			if ti != nil && ti.Bytes_received-before.Bytes_received <= 1 && !checkedDrop {
+				defaultCache.RecordDropFail(addr, kind, ttlUsed)
+				if logWarn != nil {
+					logWarn(fmt.Sprintf("alfredsni: conn closed without server reply (%s ttl=%d) for %v", dropKindName(kind), ttlUsed, addr))
+				}
+			}
+			return
+		}
+		if !checkedDrop && ti.Bytes_acked-before.Bytes_acked >= uint64(payloadLen) {
+			checkedDrop = true
+			if ti.Total_retrans == before.Total_retrans && ti.Bytes_retrans == before.Bytes_retrans {
+				if onReached != nil {
+					onReached(addr, kind, ttlUsed, "acked without retransmission")
+				}
+				return
+			}
+			if logInfo != nil {
+				logInfo(fmt.Sprintf("alfredsni: decoy dropped cleanly (%s ttl=%d, retrans=%d) for %v", dropKindName(kind), ttlUsed, ti.Total_retrans-before.Total_retrans, addr))
+			}
+		}
+		got := ti.Bytes_received - before.Bytes_received
+		if got > 1 || (got == 1 && ti.State == tcpStateEstablished) {
+			defaultCache.RecordSuccess(addr, true, kind, ttlUsed)
+			return
+		}
+		if ti.State == tcpStateCloseWait || time.Now().After(verdictDeadline) {
+			if !checkedDrop {
+				defaultCache.RecordDropFail(addr, kind, ttlUsed)
+				if logWarn != nil {
+					logWarn(fmt.Sprintf("alfredsni: no server reply after decoy (%s ttl=%d) for %v", dropKindName(kind), ttlUsed, addr))
+				}
+			}
+			return
+		}
+		if time.Now().After(ackDeadline) {
+			return
+		}
+		time.Sleep(wait)
+		wait *= 2
+		if wait > 50*time.Millisecond {
+			wait = 50 * time.Millisecond
+		}
+	}
+}
+
+type probeFD int
+
+func (p probeFD) Control(f func(fd uintptr)) error { f(uintptr(p)); return nil }
+func (p probeFD) Read(func(fd uintptr) bool) error { return errors.New("probe fd is not readable") }
+func (p probeFD) Write(func(fd uintptr) bool) error { return errors.New("probe fd is not writable") }
+
+func measureHop(dst net.Conn, controllers []Controller, logWarn func(string)) int {
+	sc := unwrapSyscallConn(dst)
+	ta, isTCP := dst.RemoteAddr().(*net.TCPAddr)
+	if sc == nil || !isTCP || ta == nil {
+		return 0
+	}
+	rc, err := sc.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	isV6 := isNativeIPv6(ta)
+	var (
+		local    unix.Sockaddr
+		mark     int
+		dev      string
+		info     *unix.TCPInfo
+		localErr error
+	)
+	if cerr := rc.Control(func(fd uintptr) {
+		info, _ = unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
+		// Android unprivileged apps may get EPERM on SO_MARK; VpnService.protect runs via controllers.
+		if m, e := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK); e == nil {
+			mark = m
+		}
+		if d, e := unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE); e == nil {
+			dev = d
+		}
+		local, localErr = unix.Getsockname(int(fd))
+	}); cerr != nil || localErr != nil || local == nil {
+		return 0
+	}
+
+	var (
+		family  int
+		network string
+		to      unix.Sockaddr
+	)
+	switch sa := local.(type) {
+	case *unix.SockaddrInet4:
+		sa.Port = 0
+		t := &unix.SockaddrInet4{Port: ta.Port}
+		copy(t.Addr[:], ta.IP.To4())
+		family, network, to = unix.AF_INET, "tcp4", t
+	case *unix.SockaddrInet6:
+		sa.Port = 0
+		t := &unix.SockaddrInet6{Port: ta.Port}
+		copy(t.Addr[:], ta.IP.To16())
+		family, network, to = unix.AF_INET6, "tcp6", t
+	default:
+		return 0
+	}
+
+	wait := hopProbeTimeout
+	if info != nil && info.Rtt > 0 {
+		dyn := 2*time.Duration(info.Rtt)*time.Microsecond + 150*time.Millisecond
+		if dyn < wait {
+			wait = dyn
+		}
+	}
+
+	runRound := func(ttls []int) int {
+		fds := make([]int, 0, len(ttls))
+		defer func() {
+			for _, fd := range fds {
+				_ = unix.SetsockoptLinger(fd, unix.SOL_SOCKET, unix.SO_LINGER, &unix.Linger{Onoff: 1, Linger: 0})
+				_ = unix.Close(fd)
+			}
+		}()
+		for _, ttl := range ttls {
+			fd, e := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+			if e != nil {
+				return 0
+			}
+			fds = append(fds, fd)
+			remoteStr := ta.String()
+			for _, ctl := range controllers {
+				if ce := ctl(network, remoteStr, probeFD(fd)); ce != nil {
+					if logWarn != nil {
+						logWarn(fmt.Sprintf("alfredsni: hop probe controller failed: %v", ce))
+					}
+					return 0
+				}
+			}
+			if mark != 0 {
+				if got, ge := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_MARK); ge != nil || got != mark {
+					if se := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_MARK, mark); se != nil && len(controllers) == 0 {
+						// Without CAP_NET_ADMIN and without a protect controller, probes could loop back into TUN.
+						return 0
+					}
+				}
+			}
+			if dev != "" {
+				if de := unix.BindToDevice(fd, dev); de != nil && len(controllers) == 0 {
+					return 0
+				}
+			}
+			_ = unix.Bind(fd, local)
+			level, opt := ttlOpt(isV6)
+			if se := unix.SetsockoptInt(fd, level, opt, ttl); se != nil {
+				return 0
+			}
+			if ce := unix.Connect(fd, to); ce != nil && ce != unix.EINPROGRESS {
+				continue
+			}
+		}
+		return pollHopFDs(fds, ttls, wait)
+	}
+
+	hop := runRound(hopCoarseTTLs)
+	below := 0
+	if hop == 0 {
+		hop = runRound([]int{hopMaxTTL})
+		below = hopCoarseTTLs[len(hopCoarseTTLs)-1]
+	}
+	if hop == 0 {
+		return 0
+	}
+	for _, t := range hopCoarseTTLs {
+		if t < hop {
+			below = t
+		}
+	}
+	var fine []int
+	start := below + 1
+	if start < 2 {
+		start = 2
+	}
+	for t := start; t < hop; t++ {
+		for k := 0; k < hopFineFlows; k++ {
+			fine = append(fine, t)
+		}
+	}
+	if len(fine) > 0 {
+		if lower := runRound(fine); lower > 0 && lower < hop {
+			hop = lower
+		}
+	}
+	return hop
+}
+
+func pollHopFDs(fds, ttls []int, wait time.Duration) int {
+	polls := make([]unix.PollFd, len(fds))
+	for i, fd := range fds {
+		polls[i] = unix.PollFd{Fd: int32(fd), Events: unix.POLLOUT}
+	}
+	hop := 0
+	start := time.Now()
+	deadline := start.Add(wait)
+	for {
+		pending := false
+		for i, p := range polls {
+			if p.Fd >= 0 && (hop == 0 || ttls[i] < hop) {
+				pending = true
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 || !pending {
+			return hop
+		}
+		if _, err := unix.Poll(polls, int(left.Milliseconds())+1); err != nil && err != unix.EINTR {
+			return hop
+		}
+		for i := range polls {
+			p := &polls[i]
+			if p.Fd < 0 || p.Revents == 0 {
+				continue
+			}
+			if e, err := unix.GetsockoptInt(int(p.Fd), unix.SOL_SOCKET, unix.SO_ERROR); err == nil && e == 0 {
+				if hop == 0 || ttls[i] < hop {
+					if hop == 0 {
+						grace := time.Since(start) / 4
+						if grace < hopGraceWindow {
+							grace = hopGraceWindow
+						}
+						if time.Until(deadline) > grace {
+							deadline = time.Now().Add(grace)
+						}
+					}
+					hop = ttls[i]
+				}
+			}
+			p.Fd = -1
+		}
+	}
 }
 '''
 
@@ -961,10 +2076,28 @@ import (
 	"net"
 )
 
-func sendDecoySwap(_ net.Conn, _, _ []byte, lowTTL int) swapResult {
-	return swapResult{
+func dropSupported(_ int, _ bool) bool { return false }
+func isNativeIPv6(_ net.Addr) bool    { return false }
+func checkSocketIncompatible(_ net.Conn) (bool, string) {
+	return true, "alfredsni: decoy page-swap requires linux/android"
+}
+func measureHop(_ net.Conn, _ []Controller, _ func(string)) int { return 0 }
+
+func sendDecoySwap(
+	_ net.Conn,
+	_, _ []byte,
+	kind int,
+	lowTTL int,
+	_ func(string),
+	_ func(string),
+	_ bool,
+	_ func(addr net.Addr, kind int, ttl int, reason string),
+	_ func() bool,
+) sendResult {
+	return sendResult{
+		kind:    kind,
 		ttlUsed: clampTTL(lowTTL),
-		err:     errors.New("alfredsni: sendfile page-swap requires linux/android"),
+		err:     errors.New("alfredsni: decoy page-swap requires linux/android"),
 	}
 }
 '''
@@ -1152,9 +2285,10 @@ func parseDialModeInner(raw string, nested bool) (*dialModeOptions, error) {
 		}
 		return &dialModeOptions{
 			alfred: &alfredsni.Config{
-				Mode:    alfredsni.ModeMirage,
-				TTL:     n,
-				AutoTTL: false,
+				Mode:      alfredsni.ModeMirage,
+				TTL:       n,
+				AutoTTL:   false,
+				ForceDrop: 0,
 			},
 			ttlOnly: n,
 		}, nil
@@ -1205,6 +2339,7 @@ func parseAlfredDialSpec(rest string) *alfredsni.Config {
 		Mode:       alfredsni.ModeAuto,
 		TTL:        alfredsni.DefaultTTL,
 		AutoTTL:    true,
+		ForceDrop:  -1,
 		SplitDelay: alfredsni.DefaultSplitDelay,
 	}
 	if rest == "" {
@@ -1212,39 +2347,53 @@ func parseAlfredDialSpec(rest string) *alfredsni.Config {
 	}
 	parts := strings.Split(rest, ".")
 	i := 0
+	seenAuto := false
 	for i < len(parts) {
 		tok := strings.ToLower(strings.TrimSpace(parts[i]))
 		switch {
+		case tok == "strict":
+			cfg.Strict = true
+			i++
+		case tok == "hello" || tok == "swap" || tok == "embed" || tok == "clienthello" || tok == "fullhello":
+			// Compatible with Decoy222 method words; AlfredSni always runs full exact-length TLS ClientHello swap.
+			i++
 		case tok == "auto":
+			seenAuto = true
 			cfg.AutoTTL = true
 			cfg.Mode = alfredsni.ModeAuto
+			cfg.ForceDrop = -1
 			i++
-		case tok == "embed":
-			// Safely keep AlfredSni auto mode instead of injecting unknown TLS extensions.
-			cfg.Mode = alfredsni.ModeAuto
+		case tok == "ipopt":
+			cfg.Mode = alfredsni.ModeMirage
+			cfg.ForceDrop = 1
+			cfg.AutoTTL = false
+			i++
+		case tok == "md5":
+			cfg.Mode = alfredsni.ModeMirage
+			cfg.ForceDrop = 2
+			cfg.AutoTTL = false
 			i++
 		case tok == "ttl" && i+1 < len(parts):
 			if n, err := strconv.Atoi(parts[i+1]); err == nil && n >= 1 && n <= 32 {
 				cfg.TTL = n
-				if !strings.EqualFold(parts[0], "auto") {
+				cfg.ForceDrop = 0
+				if !seenAuto {
 					cfg.AutoTTL = false
+					cfg.Mode = alfredsni.ModeMirage
 				}
-				cfg.Mode = alfredsni.ModeMirage
 				i += 2
 				continue
 			}
 			i++
-		case i == 0:
-			if n, err := strconv.Atoi(tok); err == nil && n >= 1 && n <= 32 {
+		default:
+			if n, err := strconv.Atoi(tok); err == nil && n >= 1 && n <= 32 && cfg.FakeSNI == "" && !seenAuto {
 				cfg.TTL = n
+				cfg.ForceDrop = 0
 				cfg.AutoTTL = false
 				cfg.Mode = alfredsni.ModeMirage
 				i++
 				continue
 			}
-			cfg.FakeSNI = strings.Join(parts[i:], ".")
-			return cfg
-		default:
 			cfg.FakeSNI = strings.Join(parts[i:], ".")
 			return cfg
 		}
@@ -2046,7 +3195,6 @@ func (c *fallbackConn) Write(p []byte) (int, error) {
 				}
 				return len(p), nil
 			}
-			// Payload exceeds replay buffer: commit directly without fallback buffering.
 			if c.mergeTimer != nil {
 				c.mergeTimer.Stop()
 				c.mergeTimer = nil
@@ -2065,7 +3213,6 @@ func (c *fallbackConn) Write(p []byte) (int, error) {
 			return cur.Write(p)
 		}
 
-		// Second chunk before first byte from server.
 		if len(c.replayBuf)+len(p) <= maxFallbackBuf {
 			c.replayBuf = append(c.replayBuf, p...)
 			c.mu.Unlock()
@@ -2174,7 +3321,18 @@ func (c *fallbackConn) SetWriteDeadline(t time.Time) error {
 SYSTEM_DIALER_WRAPPER = r'''
 var alfredUDPWarning sync.Once
 
-func wrapDialModeConn(conn net.Conn, opts *dialModeOptions, redialPlain func() (net.Conn, error)) net.Conn {
+func snapshotDialerControllers() []alfredsni.Controller {
+	ControllersLock.Lock()
+	defer ControllersLock.Unlock()
+	if len(Controllers) == 0 {
+		return nil
+	}
+	out := make([]alfredsni.Controller, len(Controllers))
+	copy(out, Controllers)
+	return out
+}
+
+func wrapDialModeConn(logCtx context.Context, conn net.Conn, opts *dialModeOptions, redialPlain func() (net.Conn, error)) net.Conn {
 	if opts == nil {
 		return conn
 	}
@@ -2182,7 +3340,11 @@ func wrapDialModeConn(conn net.Conn, opts *dialModeOptions, redialPlain func() (
 		if opts.alfred.Mode == alfredsni.ModeDirect {
 			return conn
 		}
-		return alfredsni.NewConn(conn, *opts.alfred, redialPlain)
+		cfg := *opts.alfred
+		cfg.Controllers = snapshotDialerControllers()
+		cfg.LogInfo = func(msg string) { errors.LogInfo(logCtx, msg) }
+		cfg.LogWarn = func(msg string) { errors.LogWarning(logCtx, msg) }
+		return alfredsni.NewConn(conn, cfg, redialPlain)
 	}
 	out := conn
 	if opts.frag != nil {
@@ -2244,11 +3406,11 @@ func (d *DefaultSystemDialer) Dial(ctx context.Context, src net.Address, dest ne
 			if fbErr != nil {
 				return nil, fbErr
 			}
-			return wrapDialModeConn(fbConn, fbOpts, redialPlain), nil
+			return wrapDialModeConn(baseCtx, fbConn, fbOpts, redialPlain), nil
 		}
 		return newFallbackConn(baseCtx, conn, dialOpts.fallbackWait, redialFallback), nil
 	}
-	return wrapDialModeConn(conn, dialOpts, redialPlain), nil
+	return wrapDialModeConn(baseCtx, conn, dialOpts, redialPlain), nil
 }
 
 func (d *DefaultSystemDialer) DialInitial(ctx context.Context, src net.Address, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {'''
