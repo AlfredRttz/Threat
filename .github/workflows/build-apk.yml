@@ -70,7 +70,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="threat-b$((GITHUB_RUN_NUMBER + 2))"
+          VER=$(grep '^VERSION_NAME=' nb4a.properties | cut -d'=' -f2 | tr -d '\r')
+          if gh release view "v${VER}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            TAG="v${VER}-b${GITHUB_RUN_NUMBER}"
+            TITLE="Threat v${VER} (Build #${GITHUB_RUN_NUMBER})"
+          else
+            TAG="v${VER}"
+            TITLE="Threat v${VER}"
+          fi
           gh release create "$TAG" dist/*.apk \
-            --title "Threat - Build #$((GITHUB_RUN_NUMBER + 2))" \
-            --notes "Threat signed release APK (based on ThroneForAndroid GPL-3.0, upgraded to AlfredCore v1.0.0 / alfredcore-b36 with high-speed boringtun 0.7 + smoltcp 0.12, UDP-probed IPv6 NAT64 WARP-in-WARP, 3-ABI 16KB-aligned official Psiphon with 26+ auto-discovered regions & region-switch replay reset, VpnService Per-App Include crash fix, UDP sidecar cleanup fix, isolated MASQUE configs, usque v5.0.0 MIT MASQUE H3/H2/MASQUE×2, Tor 16.0.4 BSD-3-Clause, AlfredSni Go dialMode engine, and Serverless presets)."
+            --title "$TITLE" \
+            --notes "Threat v${VER} signed release APK (based on ThroneForAndroid GPL-3.0, AlfredCore v0.1.0 with high-speed boringtun 0.7 + smoltcp 0.12, UDP-probed IPv6 NAT64 WARP-in-WARP, 3-ABI 16KB-aligned official Psiphon with 26+ auto-discovered regions & region-switch replay reset, VpnService Per-App Include crash fix, UDP sidecar cleanup fix, isolated MASQUE configs, usque v5.0.0 MIT MASQUE H3/H2/MASQUE×2, Tor 16.0.4 BSD-3-Clause, Zero-Sni Go dialMode engine, and Serverless presets)."

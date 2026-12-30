@@ -3,7 +3,7 @@ description: >-
   Builds Diniboy1123/usque v5.0.0 (MIT) patched with UPSTREAM_SOCKS chaining as
   libmasque.so, fetches Tor Expert Bundle 16.0.4 (BSD-3-Clause) libTor.so as
   libtor.so, and fetches 16KB-aligned Android PIE libpsiphon-tunnel-core.so from
-  AlfredRttz/AlfredCore release alfredcore-b36 for arm64-v8a, armeabi-v7a, and x86_64.
+  AlfredRttz/AlfredCore latest release for arm64-v8a, armeabi-v7a, and x86_64.
 runs:
   using: composite
   steps:
@@ -21,7 +21,7 @@ runs:
           app/src/main/jniLibs/arm64-v8a/libpsiphon-tunnel-core.so
           app/src/main/jniLibs/armeabi-v7a/libpsiphon-tunnel-core.so
           app/src/main/jniLibs/x86_64/libpsiphon-tunnel-core.so
-        key: masque-tor-psiphon-usque-v5.0.0-tor-16.0.4-alfredcore-b36-${{ hashFiles('.github/actions/masque-tor/action.yml', 'buildScript/patch_usque_upstream.py') }}
+        key: masque-tor-psiphon-usque-v5.0.0-tor-16.0.4-alfredcore-v0.1.0-${{ hashFiles('.github/actions/masque-tor/action.yml', 'buildScript/patch_usque_upstream.py') }}
     - name: Setup Go for usque
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/setup-go@v7
@@ -94,14 +94,14 @@ runs:
         fetch_abi armeabi-v7a armv7
         fetch_abi x86_64 x86_64
         rm -rf "$TMPD"
-    - name: Fetch 16KB-aligned Android PIE libpsiphon-tunnel-core.so (3 ABIs from AlfredCore alfredcore-b36)
+    - name: Fetch 16KB-aligned Android PIE libpsiphon-tunnel-core.so (3 ABIs from AlfredCore latest release)
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
         TMPD="$RUNNER_TEMP/psiphon-fetch"
         rm -rf "$TMPD" && mkdir -p "$TMPD"
-        BASE="https://github.com/AlfredRttz/AlfredCore/releases/download/alfredcore-b36"
+        BASE="https://github.com/AlfredRttz/AlfredCore/releases/latest/download"
         fetch_psi() {
           local abi="$1" arch="$2"
           local archive="alfredcore-android-${arch}.tar.gz"

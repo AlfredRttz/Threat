@@ -3547,11 +3547,11 @@
     <string name="validation_xray_clash_ech_config">پیکربندی ECH سرور را به‌صورت base64 اینجا اضافه کنید: Xray نمی‌تواند مانند mihomo آن را پیدا کند.</string>
     <string name="validation_xray_xhttp_mux">بیشتر سرورهای Xray ترافیک TCP فرستاده‌شده از طریق چندگانه‌سازی روی XHTTP را رد می‌کنند؛ XHTTP خودش اتصال‌ها را تجمیع می‌کند.</string>
     <string name="xray_allow_insecure_sum">بررسی گواهی را رد می‌کند؛ گواهی یا نام پین‌شده همچنان اعمال می‌شود.</string>
-    <string name="xray_dial_mode_global">dialMode سراسری (AlfredSni)</string>
+    <string name="xray_dial_mode_global">dialMode سراسری (Zero-Sni)</string>
     <string name="xray_dial_mode_inherit">پیش‌فرض (ارث‌بری از سراسری)</string>
     <string name="xray_dial_mode_off">خاموش</string>
-    <string name="xray_dial_mode_auto">AlfredSni خودکار (Decoy + جایگزینی Split)</string>
-    <string name="xray_dial_mode_fixed_ttl">AlfredSni با TTL ثابت</string>
+    <string name="xray_dial_mode_auto">Zero-Sni خودکار (Decoy + جایگزینی Split)</string>
+    <string name="xray_dial_mode_fixed_ttl">Zero-Sni با TTL ثابت</string>
     <string name="xray_dial_mode_split">تقسیم SNI (Split)</string>
     <string name="xray_dial_mode_oob">TCP OOB (oob.0)</string>
     <string name="xray_dial_mode_raw_ttl">TTL ثابت (ttl.N)</string>

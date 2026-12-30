@@ -15,7 +15,7 @@
 
 ## Key Enhancements in Threat
 
-- **Alfred Core (`v0.9.13`) integrated natively** (`libalfredcore.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, plus `libpsiphon-tunnel-core.so` on `arm64-v8a`):
+- **Alfred Core (`v0.1.0`) integrated natively** (`libalfredcore.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, plus `libpsiphon-tunnel-core.so` across all 3 ABIs):
   - Full all-protocol Psiphon compatibility with `45s/60s` watchdog recovery, 4-strike BoltDB reset, and `20s/5s` WireGuard probe tolerance.
   - `WARP-in-WARP` (`wow`), `STUN / WebRTC Decoy` (`stun`), `AlfredProto v2`, always-on UDP-over-WARP, watchdog auto-restart, and optional `Alfred` UDP pairing (`10819`) with QUIC reject for `VLESS`/`Workers`/`Trojan` TCP.
 - **MASQUE (`usque v5.0.0`, `MIT`) — separate from Psiphon** (`libmasque.so` built in CI across all 3 ABIs with pure-stdlib RFC 1928 `UPSTREAM_SOCKS` chaining):
@@ -36,7 +36,7 @@
 
 ## Installation
 
-Download signed APKs (`Threat-2.1.2-arm64-v8a.apk`, `Threat-2.1.2-armeabi-v7a.apk`, `Threat-2.1.2-x86_64.apk`) from [GitHub Releases (`v0.1.0`)](https://github.com/AlfredRttz/Threat/releases/tag/v0.1.0).  
+Download signed APKs (`Threat-0.1.0-arm64-v8a.apk`, `Threat-0.1.0-armeabi-v7a.apk`, `Threat-0.1.0-x86_64.apk`) from [GitHub Releases (`v0.1.0`)](https://github.com/AlfredRttz/Threat/releases/tag/v0.1.0).  
 Because `Threat` uses package ID `io.reing.app`, it installs cleanly alongside other clients without signature conflicts (and upgrades in-place over previous ReiNg/Threat builds).
 
 Minimum Android version: **Android 7.0 (API 24)** (**Android 8.0 / API 26** for `libtor.so` Tor modes).

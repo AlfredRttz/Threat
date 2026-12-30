@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">Threat</string>
     <string name="app_name_long" translatable="false">Threat VPN</string>
-    <string name="app_desc">Multi-protocol Android VPN client powered by sing-box, Xray, AlfredCore, and AlfredSni.</string>
+    <string name="app_desc">Multi-protocol Android VPN client powered by sing-box, Xray, AlfredCore, and Zero-Sni.</string>
     <string name="project">Project</string>
     <string name="github">Source code</string>
     <string name="app_version">Version</string>
@@ -3717,11 +3717,11 @@
     <string name="validation_xray_xhttp_mux">Most Xray servers refuse TCP sent through Multiplex over XHTTP, which pools connections itself.</string>
     <string name="xray_allow_insecure_sum">Skip the certificate check; a pinned certificate or name still applies.</string>
     <string name="xray_dial_mode" translatable="false">dialMode</string>
-    <string name="xray_dial_mode_global">Global dialMode (AlfredSni)</string>
+    <string name="xray_dial_mode_global">Global dialMode (Zero-Sni)</string>
     <string name="xray_dial_mode_inherit">Default (inherit global)</string>
     <string name="xray_dial_mode_off">Off</string>
-    <string name="xray_dial_mode_auto">AlfredSni Auto (Decoy + Split fallback)</string>
-    <string name="xray_dial_mode_fixed_ttl">AlfredSni Fixed TTL</string>
+    <string name="xray_dial_mode_auto">Zero-Sni Auto (Decoy + Split fallback)</string>
+    <string name="xray_dial_mode_fixed_ttl">Zero-Sni Fixed TTL</string>
     <string name="xray_dial_mode_split">SNI Split</string>
     <string name="xray_dial_mode_oob">TCP OOB (oob.0)</string>
     <string name="xray_dial_mode_raw_ttl">Fixed TTL (ttl.N)</string>
